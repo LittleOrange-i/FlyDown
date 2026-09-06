@@ -59,12 +59,17 @@ export class DownloadManager {
     let active = 0
     let waiting = 0
     for (const t of this.tasks.values()) {
-      t.sample()
       const s = t.record.status
-      if (s === 'downloading' || s === 'probing') active++
-      else if (s === 'waiting') waiting++
-      // 聚合全局速度：之前 speedMeter 从未被累加，导致状态栏速度恒为 0
-      if (s === 'downloading') speed += t.getSpeed()
+      // 仅活跃任务需要每秒采样速度。已完成/暂停等任务不采样也不标脏，
+      // 否则完成任务会持续把残存速度推给界面（表现为"下载完成后还显示下载速度"）
+      if (s === 'downloading' || s === 'probing') {
+        t.sample()
+        active++
+        // 聚合全局速度：之前 speedMeter 从未被累加，导致状态栏速度恒为 0
+        speed += t.getSpeed()
+      } else if (s === 'waiting') {
+        waiting++
+      }
     }
     this.speedHistory.push(speed)
     this.events?.onSpeed(speed, this.speedHistory.toArray(), active, waiting)

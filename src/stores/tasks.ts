@@ -89,8 +89,14 @@ export const useTasksStore = defineStore('tasks', {
             rec.received = p.received
             rec.totalSize = p.totalSize
             rec.status = p.status
-            rec._speed = p.speed
-            rec._eta = p.eta
+            // 非下载状态强制清空速度/剩余时间，避免任务结束后界面残留旧速度
+            if (p.status === 'downloading' || p.status === 'probing') {
+              rec._speed = p.speed
+              rec._eta = p.eta
+            } else {
+              rec._speed = 0
+              rec._eta = -1
+            }
           }
           if (p.segments.length) this.segmentsById.set(p.id, p.segments)
         }
@@ -99,6 +105,11 @@ export const useTasksStore = defineStore('tasks', {
         const exist = this.byId.get(rec.id)
         if (exist) {
           Object.assign(exist, rec)
+          // 状态切为非活跃（完成/暂停/失败/取消）时立即清空速度与剩余时间
+          if (!['downloading', 'probing'].includes(exist.status)) {
+            exist._speed = 0
+            exist._eta = -1
+          }
         } else {
           const row = withMeta(rec)
           this.records.unshift(row)

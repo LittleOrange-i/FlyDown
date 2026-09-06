@@ -86,7 +86,8 @@ const overallPct = computed(() =>
               <span class="kind">{{ kindLabel }}</span>
               <span v-if="task.totalSize >= 0" class="fd-selectable">{{ formatBytes(task.received) }} / {{ formatBytes(task.totalSize) }} · {{ overallPct.toFixed(1) }}%</span>
               <span v-else class="fd-selectable">{{ formatBytes(task.received) }}</span>
-              <span v-if="task._speed > 0" class="speed">{{ formatSpeed(task._speed) }}</span>
+              <!-- 只有下载中/连接中的任务才显示速度，避免任务结束后残留速度显示 -->
+              <span v-if="task._speed > 0 && ['downloading', 'probing'].includes(task.status)" class="speed">{{ formatSpeed(task._speed) }}</span>
             </div>
           </div>
 

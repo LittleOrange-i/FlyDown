@@ -64,7 +64,8 @@ export default {
     connections: '{n} connections',
     unknownSize: 'Unknown size',
     received: '{r} / {t}',
-    limit: 'Limit'
+    limit: 'Limit',
+    estimating: 'Measuring'
   },
   detail: {
     title: 'Task Details',

@@ -59,6 +59,8 @@ export class FtpTask {
   }
 
   private async setStatus(s: TaskRecord['status'], err?: string) {
+    // 进入非活跃状态时把速度计归零，避免任务结束后界面仍显示残存速度
+    if (s !== 'downloading' && s !== 'probing' && s !== 'waiting') this.meter.reset()
     this.record.status = s
     if (err !== undefined) this.record.error = err
     if (s === 'completed') this.record.completedAt = Date.now()
@@ -82,7 +84,8 @@ export class FtpTask {
 
   snapshot(): TaskProgress {
     const sp = this.meter.value
-    const eta = sp > 0 && this.record.totalSize >= 0 ? Math.round((this.record.totalSize - this.record.received) / sp) : -1
+    // 速度采样不足（约 3 秒预热期）时先报"未知"，避免刚起步算出离谱的剩余时间
+    const eta = sp > 0 && this.meter.samples >= 3 && this.record.totalSize >= 0 ? Math.round((this.record.totalSize - this.record.received) / sp) : -1
     return {
       id: this.record.id, received: this.record.received, totalSize: this.record.totalSize,
       speed: this.getSpeed(), eta, status: this.record.status, segments: this.segSnaps()

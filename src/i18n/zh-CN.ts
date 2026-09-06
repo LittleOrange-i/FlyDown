@@ -64,7 +64,8 @@ export default {
     connections: '{n} 连接',
     unknownSize: '未知大小',
     received: '{r} / {t}',
-    limit: '限速'
+    limit: '限速',
+    estimating: '测速中'
   },
   detail: {
     title: '任务详情',

@@ -107,6 +107,9 @@ export class HttpTask {
   }
 
   private async setStatus(s: TaskStatus, err?: string) {
+    // 进入非活跃状态（完成/暂停/失败/取消）时把速度计归零，
+    // 否则 EWMA 残存速度会指数衰减而不是立即归零，界面会在任务结束后仍显示下载速度
+    if (s !== 'downloading' && s !== 'probing' && s !== 'waiting') this.meter.reset()
     this.record.status = s
     if (err !== undefined) this.record.error = err
     if (s === 'completed') this.record.completedAt = Date.now()
@@ -161,7 +164,10 @@ export class HttpTask {
 
   private eta(): number {
     const sp = this.meter.value
-    if (sp <= 0 || this.record.totalSize < 0) return -1
+    // 刚起步时速度采样不足（约 3 秒预热期），瞬时速度波动极大，
+    // 按 (剩余字节 / 瞬时速度) 估算会得出几万小时的离谱值，此时先报"未知"，
+    // 等速度稳定后再给出真实预估
+    if (sp <= 0 || this.meter.samples < 3 || this.record.totalSize < 0) return -1
     return Math.max(0, Math.round((this.record.totalSize - this.record.received) / sp))
   }
 

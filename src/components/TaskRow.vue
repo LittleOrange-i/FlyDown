@@ -44,6 +44,19 @@ const progressStatus = computed(() => {
 })
 const showPct = computed(() => props.task.status === 'downloading' || props.task.status === 'probing' || pct.value > 0)
 
+// 只有下载中/连接中的任务才显示速度；完成任务不再显示残存速度
+const showSpeed = computed(
+  () => ['downloading', 'probing'].includes(props.task.status) && props.task._speed > 0
+)
+
+// 剩余时间：刚起步还没有真实速度时显示"测速中"，
+// 避免按瞬时小速度估算出几万小时的离谱预估让用户误以为程序出错
+const etaText = computed(() => {
+  if (props.task.status !== 'downloading') return '-'
+  if (props.task._speed <= 0) return t('task.estimating')
+  return formatEta(props.task._eta)
+})
+
 const statusLabel = computed(() => {
   if (props.task.status === 'downloading') {
     return props.task.kind === 'hls' ? `HLS · ${t('status.downloading')}` : t('status.downloading')
@@ -162,12 +175,13 @@ async function onMenu(key: string) {
       />
       <span v-if="showPct" class="pct">{{ pct.toFixed(1) }}%</span>
     </div>
-    <div class="col-speed" :class="{ live: task._speed > 0 }">
-      {{ task._speed > 0 ? formatSpeed(task._speed) : '-' }}
+    <div class="col-speed" :class="{ live: showSpeed }">
+      {{ showSpeed ? formatSpeed(task._speed) : '-' }}
     </div>
-    <div class="col-eta">{{ task.status === 'downloading' ? formatEta(task._eta) : '-' }}</div>
+    <div class="col-eta">{{ etaText }}</div>
     <div class="col-actions">
-      <n-tooltip trigger="hover">
+      <!-- 已完成/已取消的任务没有暂停/继续操作，不渲染该按钮 -->
+      <n-tooltip v-if="task.status !== 'completed' && task.status !== 'canceled'" trigger="hover">
         <template #trigger>
           <button class="act-btn" @click.stop="togglePause">
             <FdIcon

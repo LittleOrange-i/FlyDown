@@ -3,6 +3,8 @@ export class Speedometer {
   private accBytes = 0
   private lastSample = 0
   private _speed = 0
+  /** 有效采样次数：用于判断速度数据是否已"预热"，避免刚起步时按瞬时小速度算出离谱的剩余时间 */
+  samples = 0
 
   add(n: number) {
     this.accBytes += n
@@ -23,7 +25,16 @@ export class Speedometer {
     this._speed = this._speed === 0 ? instant : instant * 0.4 + this._speed * 0.6
     // 低速防抖
     if (instant === 0) this._speed *= 0.5
+    this.samples++
     return this._speed
+  }
+
+  /** 归零：任务暂停/完成/失败/取消后调用，避免残存速度继续显示在界面上 */
+  reset() {
+    this.accBytes = 0
+    this.lastSample = 0
+    this._speed = 0
+    this.samples = 0
   }
 
   get value(): number {

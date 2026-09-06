@@ -66,6 +66,8 @@ export class HlsTask {
   }
 
   private async setStatus(s: TaskRecord['status'], err?: string) {
+    // 进入非活跃状态时把速度计归零，避免任务结束后界面仍显示残存速度
+    if (s !== 'downloading' && s !== 'probing' && s !== 'waiting') this.meter.reset()
     this.record.status = s
     if (err !== undefined) this.record.error = err
     if (s === 'completed') this.record.completedAt = Date.now()
@@ -82,8 +84,9 @@ export class HlsTask {
   snapshot(): TaskProgress {
     const sp = this.meter.value
     // 以分片为单位估算剩余时间：平均完成速率 × 剩余分片
+    // 启动不足 3 秒时分片速率不可信，先报"未知"，避免刚起步算出离谱的剩余时间
     let eta = -1
-    if (this.totalSegs > 0 && this.startTime > 0 && this.doneSegs > 0) {
+    if (this.totalSegs > 0 && this.startTime > 0 && this.doneSegs > 0 && Date.now() - this.startTime >= 3000) {
       const rate = this.doneSegs / ((Date.now() - this.startTime) / 1000) // seg/s
       if (rate > 0) eta = Math.round((this.totalSegs - this.doneSegs) / rate)
     }
