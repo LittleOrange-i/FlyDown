@@ -1,0 +1,61 @@
+appId: com.flydown.app
+productName: FlyDown
+copyright: Copyright © 2026 FlyDown
+
+directories:
+  output: dist
+  buildResources: resources
+
+files:
+  - out/**
+  - package.json
+
+# 原生模块不打入 asar，且 better-sqlite3 必须解包
+asar: true
+asarUnpack:
+  - "**/node_modules/better-sqlite3/**"
+
+extraResources:
+  - { from: resources/icons, to: icons }
+  - { from: extension, to: extension }
+
+npmRebuild: true
+buildDependenciesFromSource: false
+
+win:
+  icon: resources/icons/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: FlyDown
+
+mac:
+  icon: resources/icons/icon.png
+  category: public.app-category.utilities
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+  # 未签名构建：如需签名请配置 CSC_LINK / CSC_KEY_PASSWORD 环境变量
+  identity: null
+
+linux:
+  icon: resources/icons
+  category: Utility
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+  maintainer: FlyDown Team
+  desktop:
+    Name: FlyDown
+    Comment: 多线程高速下载工具
+    Terminal: false
+    Type: Application

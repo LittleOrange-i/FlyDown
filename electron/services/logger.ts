@@ -30,6 +30,16 @@ function rotateIfNeeded() {
   } catch { /* rotate 失败不影响运行 */ }
 }
 
+function safeConsole(level: Level, text: string) {
+  try {
+    if (level === 'error') console.error(text)
+    else if (level === 'warn') console.warn(text)
+    else console.log(text)
+  } catch {
+    // GUI 模式下 stdout 可能是失效管道（EPIPE），忽略
+  }
+}
+
 function log(level: Level, tag: string, ...args: unknown[]) {
   if (LEVELS[level] < LEVELS[minLevel]) return
   const line = args
@@ -37,9 +47,7 @@ function log(level: Level, tag: string, ...args: unknown[]) {
     .join(' ')
   const ts = new Date().toISOString()
   const text = `[${ts}] [${level.toUpperCase()}] [${tag}] ${line}`
-  if (level === 'error') console.error(text)
-  else if (level === 'warn') console.warn(text)
-  else console.log(text)
+  safeConsole(level, text)
   if (logFile) {
     try {
       rotateIfNeeded()

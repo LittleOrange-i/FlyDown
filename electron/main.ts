@@ -249,3 +249,8 @@ process.on('uncaughtException', (e) => {
 process.on('unhandledRejection', (e) => {
   log.error('unhandledRejection:', e)
 })
+// GUI 模式下 stdout 管道失效（EPIPE）不打崩进程
+process.stdout?.on?.('error', (e: NodeJS.ErrnoException) => {
+  if (e.code === 'EPIPE') return
+  throw e
+})
