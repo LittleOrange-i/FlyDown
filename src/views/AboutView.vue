@@ -11,7 +11,7 @@ const techs = computed(() => [
   'Electron ' + (app.electronVersion || ''),
   'Vue 3 + Naive UI',
   'better-sqlite3',
-  'Node.js ' + (process.versions.node || '')
+  'Node.js ' + (app.nodeVersion || '')
 ])
 </script>
 

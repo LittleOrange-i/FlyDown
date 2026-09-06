@@ -243,7 +243,7 @@ export interface IpcChannels {
   'shell:showItemInFolder': { payload: { path: string }; result: boolean }
   'shell:openExternal': { payload: { url: string }; result: boolean }
   // app
-  'app:info': { payload: null; result: { version: string; electron: string; platform: string; userData: string; extensionDir: string } }
+  'app:info': { payload: null; result: { version: string; electron: string; node: string; platform: string; userData: string; extensionDir: string } }
   'app:quit': { payload: null; result: boolean }
   'app:window': { payload: { action: 'minimize' | 'maximize' | 'close' }; result: boolean }
   'app:powerAction': { payload: { action: 'shutdown' | 'sleep' }; result: boolean }

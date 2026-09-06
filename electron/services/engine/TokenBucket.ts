@@ -35,6 +35,12 @@ export class TokenBucket {
   async acquire(n: number): Promise<void> {
     if (this.rate === Infinity) return
     if (n <= 0) return
+    // 单个 chunk 超过整桶容量时令牌永远攒不够，会死循环卡住整个连接
+    // （表现为"任务一直在跑但速度是 0/十几 K"）。这种情况直接放行。
+    if (n > this.rate) {
+      this.tokens = 0
+      return
+    }
     for (;;) {
       this.refill()
       if (this.tokens >= n) {

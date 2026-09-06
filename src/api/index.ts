@@ -10,7 +10,8 @@ const b: Bridge = window.flydown
 
 export const api = {
   // task
-  createTask: (payload: CreateTaskOptions) => b.invoke('task:create', { payload }),
+  // 注意：payload 需与主进程 IpcChannels 定义一致，直接传参，不能再包一层
+  createTask: (payload: CreateTaskOptions) => b.invoke('task:create', payload),
   listTasks: (payload: TaskListFilter = {}) =>
     b.invoke('task:list', payload) as Promise<TaskRecord[]>,
   taskDetail: (id: string) =>

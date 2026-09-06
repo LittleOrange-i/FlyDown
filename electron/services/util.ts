@@ -1,37 +1,10 @@
 /** 通用工具：文件名处理、去重、磁盘空间、通配符 URL 展开 */
 import { existsSync, statfsSync } from 'node:fs'
 import { join, dirname, basename } from 'node:path'
+// 文件名解析/清洗为纯函数，与渲染进程共用同一份实现
+import { filenameFromUrl, sanitizeFilename } from '../shared/filename'
 
-/** 过滤 Windows/macOS 非法文件名字符 */
-export function sanitizeFilename(name: string): string {
-  let n = (name || '').trim()
-  // 去掉非法字符
-  n = n.replace(/[\\/:*?"<>|\r\n\t]/g, '_')
-  // 去掉末尾点和空格（Windows）
-  n = n.replace(/[. ]+$/, '')
-  if (!n || n === '.') n = 'download'
-  // Windows 保留名
-  const reserved = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
-  const base = n.replace(/\.[^.]*$/, '')
-  const ext = n.slice(base.length)
-  if (reserved.test(base)) n = '_' + base + ext
-  return n.slice(0, 200)
-}
-
-/** 从 URL 提取文件名 */
-export function filenameFromUrl(url: string): string {
-  try {
-    const u = new URL(url)
-    let p = decodeURIComponent(u.pathname)
-    let name = basename(p)
-    if (!name || name === '/' || name === '') {
-      name = u.hostname.replace(/[^\w.-]/g, '_') + '_index.html'
-    }
-    return sanitizeFilename(name)
-  } catch {
-    return 'download'
-  }
-}
+export { filenameFromUrl, sanitizeFilename }
 
 /** 目标文件名冲突时自动加 (1) (2)... */
 export function dedupeFilename(dir: string, filename: string): string {

@@ -8,6 +8,25 @@ const LEVELS: Record<Level, number> = { debug: 0, info: 1, warn: 2, error: 3 }
 let minLevel: Level = 'info'
 let logFile = ''
 
+/**
+ * 控制台管道健康标记。
+ * GUI 模式下 stdout/stderr 可能是已断开的管道（EPIPE），console.* 会异步抛错；
+ * 若不守护，任何一条日志都会引发 uncaughtException，而异常处理器又写日志 →
+ * 无限同步递归，事件循环被饿死 → 整个应用假死（表现为"一报错就卡死"）。
+ * 一旦检测到 EPIPE 就永久停用控制台输出，只保留文件日志。
+ */
+let consoleDead = false
+
+function guardStream(s: NodeJS.WriteStream | undefined) {
+  try {
+    s?.on?.('error', (e: NodeJS.ErrnoException) => {
+      if (e.code === 'EPIPE') consoleDead = true
+    })
+  } catch { /* ignore */ }
+}
+guardStream(process.stdout)
+guardStream(process.stderr)
+
 export function initLogger(dir: string, level: Level = 'info') {
   minLevel = level
   mkdirSync(dir, { recursive: true })
@@ -31,12 +50,15 @@ function rotateIfNeeded() {
 }
 
 function safeConsole(level: Level, text: string) {
+  // 管道已死：绝不再碰 console，否则 EPIPE → uncaughtException → log.error → EPIPE 死循环
+  if (consoleDead) return
   try {
     if (level === 'error') console.error(text)
     else if (level === 'warn') console.warn(text)
     else console.log(text)
   } catch {
-    // GUI 模式下 stdout 可能是失效管道（EPIPE），忽略
+    // 同步抛出（无效 fd）：标记管道死亡，后续日志只写文件
+    consoleDead = true
   }
 }
 

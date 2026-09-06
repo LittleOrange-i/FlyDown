@@ -149,6 +149,7 @@ export function registerIpc(deps: IpcDeps) {
   handle('app:info', () => ({
     version: APP_VERSION,
     electron: process.versions.electron ?? '',
+    node: process.versions.node ?? '',
     platform: process.platform,
     userData: app.getPath('userData'),
     extensionDir: extensionDir()

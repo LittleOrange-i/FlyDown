@@ -9,7 +9,7 @@ import { extCategory } from '../../shared/constants'
 import * as db from '../db'
 import { getSettings } from '../settings'
 import { TokenBucket } from './TokenBucket'
-import { RingBuffer, Speedometer } from './speed'
+import { RingBuffer } from './speed'
 import { HttpTask } from './HttpTask'
 import { FtpTask } from './FtpTask'
 import { HlsTask } from './HlsTask'
@@ -30,7 +30,6 @@ export class DownloadManager {
   private tasks = new Map<string, EngineTaskLike>()
   private globalBucket = new TokenBucket(0)
   private speedHistory = new RingBuffer(60)
-  private speedMeter = new Speedometer()
   private dirty = new Set<string>()
   private timer: NodeJS.Timeout | null = null
   private events: ManagerEvents | null = null
@@ -56,16 +55,18 @@ export class DownloadManager {
   }
 
   private tick() {
-    for (const t of this.tasks.values()) t.sample()
-    const speed = Math.round(this.speedMeter.value)
-    this.speedHistory.push(speed)
+    let speed = 0
     let active = 0
     let waiting = 0
     for (const t of this.tasks.values()) {
+      t.sample()
       const s = t.record.status
       if (s === 'downloading' || s === 'probing') active++
       else if (s === 'waiting') waiting++
+      // 聚合全局速度：之前 speedMeter 从未被累加，导致状态栏速度恒为 0
+      if (s === 'downloading') speed += t.getSpeed()
     }
+    this.speedHistory.push(speed)
     this.events?.onSpeed(speed, this.speedHistory.toArray(), active, waiting)
     this.flushDirty()
     this.maybeAfterDone(active)
@@ -132,8 +133,10 @@ export class DownloadManager {
     const self = this
     return {
       onStatus(rec: TaskRecord) {
-        const t = self.tasks.get(rec.id)
-        if (t) self.dirty.add(rec.id)
+        // 任务被删除后，后台 cancel/收尾仍可能回调状态（如 canceled/completed）。
+        // 此时必须停止转发，否则渲染层会把已删除的任务重新插回列表（表现为"删不掉"）。
+        if (!self.tasks.has(rec.id)) return
+        self.dirty.add(rec.id)
         self.events?.onStatus({ ...rec })
         if (rec.status === 'completed' || rec.status === 'failed') {
           self.schedule()
@@ -187,7 +190,8 @@ export class DownloadManager {
         savePath,
         filePath: join(savePath, filename),
         category,
-        status: 'waiting',
+        // 未勾选"立即开始"时以暂停态入队，等待用户手动继续
+        status: opts.startNow === false ? 'paused' : 'waiting',
         totalSize: -1,
         received: 0,
         segmentCount: opts.segments ?? st.download.defaultSegments,
@@ -292,11 +296,26 @@ export class DownloadManager {
   async delete(id: string, keepFile: boolean): Promise<boolean> {
     const t = this.tasks.get(id)
     if (!t) return false
-    if (t.isRunning()) await t.cancel()
-    if (!keepFile) t.removeFile()
-    db.deleteTaskRow(id)
+    // 先从索引和数据库里摘掉并通知 UI，让"删除"立刻生效；
+    // 再把停止 worker / 删除大文件放到后台，避免运行中任务或大文件把 IPC 拖住，
+    // 造成"点了删除没反应"。
     this.tasks.delete(id)
+    this.dirty.delete(id)
+    db.deleteTaskRow(id)
     this.events?.onRemoved([id])
+    // 标记任务已废弃：正在进行的 finalize 收尾看到该标记会放弃改名，直接清理 .part，
+    // 避免与后台删除文件产生竞态留下孤儿文件
+    ;(t as { abandoned?: boolean }).abandoned = true
+    void (async () => {
+      try {
+        if (t.isRunning()) await t.cancel()
+        if (!keepFile) t.removeFile()
+      } catch (e) {
+        log.warn('cleanup after delete failed:', e)
+      }
+    })()
+    // 腾出并发名额，让排队的任务补位
+    this.schedule()
     return true
   }
 

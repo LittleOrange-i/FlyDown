@@ -122,7 +122,6 @@ function onThemeSelect(key: string) {
       <div class="col-actions"></div>
     </div>
     <div class="list-body">
-      <n-tooltip v-if="!tasks.filtered.length" :show="false" />
       <div v-if="!tasks.filtered.length" class="fd-empty">
         <svg viewBox="0 0 256 256">
           <defs>

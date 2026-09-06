@@ -8,6 +8,7 @@ export const useAppStore = defineStore('app', {
     platform: window.flydown.platform,
     version: '',
     electronVersion: '',
+    nodeVersion: '',
     extensionDir: '',
     theme: 'dark' as 'light' | 'dark', // 解析后的实际主题
     systemTheme: 'dark' as 'light' | 'dark',
@@ -29,6 +30,7 @@ export const useAppStore = defineStore('app', {
       const info = await api.appInfo()
       this.version = info.version
       this.electronVersion = info.electron
+      this.nodeVersion = info.node
       this.extensionDir = info.extensionDir
 
       // 系统主题监听

@@ -45,13 +45,5 @@
     "vue-i18n": "^10.0.5",
     "vue-router": "^4.5.0",
     "vue-tsc": "^3.3.11"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "better-sqlite3",
-      "electron",
-      "esbuild",
-      "vue-demi"
-    ]
   }
 }

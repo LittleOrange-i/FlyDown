@@ -9,6 +9,8 @@ import { useSettingsStore } from '../stores/settings'
 import { api } from '../api'
 import { expandWildcardUrls } from '../utils/urls'
 import { extCategory } from '../../electron/shared/constants'
+// 与主进程同一份文件名解析实现
+import { filenameFromUrl } from '../../electron/shared/filename'
 
 const { t } = useI18n()
 const app = useAppStore()
@@ -24,6 +26,8 @@ const limit = ref(0)
 const priority = ref<'high' | 'normal' | 'low'>('normal')
 const startNow = ref(true)
 const creating = ref(false)
+// 记录上一次"自动填充"的文件名，用于区分用户手动输入与程序填充
+const autoName = ref('')
 
 watch(
   () => app.newTaskOpen,
@@ -31,6 +35,7 @@ watch(
     if (open) {
       url.value = app.newTaskUrl || ''
       filename.value = ''
+      autoName.value = ''
       const s = settings.settings
       segments.value = s?.download.defaultSegments ?? 16
       limit.value = 0
@@ -42,6 +47,21 @@ watch(
 )
 
 const detectedUrls = computed(() => expandWildcardUrls(url.value))
+
+// 单个 URL 且能解析出文件名时自动填入；用户手动改过之后不再覆盖
+watch(
+  () => [app.newTaskOpen, url.value] as const,
+  () => {
+    if (!app.newTaskOpen) return
+    const name = detectedUrls.value.length === 1 ? filenameFromUrl(detectedUrls.value[0]) : ''
+    // 为空或等于上次自动填充值，说明用户没有手改，可以覆盖
+    if (!filename.value || filename.value === autoName.value) {
+      filename.value = name
+      autoName.value = name
+    }
+  },
+  { immediate: true }
+)
 
 const priorityOptions = computed(() => [
   { label: t('newTask.priorityHigh'), value: 'high' },
@@ -73,9 +93,9 @@ async function submit() {
     if (res.ids.length) {
       message.success(`${t('newTask.ok')} × ${res.ids.length}`)
       app.newTaskOpen = false
-      if (!startNow.value) {
-        // startNow=false 的场景 v1 简化：仍按 waiting 排队（不影响正确性）
-      }
+    } else {
+      // 一个都没建成功时给出明确反馈，避免"点了没反应"
+      message.error(t('newTask.invalidUrl'))
     }
     if (res.skipped.length) {
       message.warning(t('newTask.invalidUrl') + ` (${res.skipped.length})`)
@@ -89,7 +109,7 @@ async function submit() {
 const categoryHint = computed(() => {
   if (!detectedUrls.value.length) return ''
   const first = detectedUrls.value[0]
-  const name = filename.value || first.split('/').pop() || ''
+  const name = filename.value || filenameFromUrl(first)
   return extCategory(name)
 })
 </script>
@@ -122,7 +142,7 @@ const categoryHint = computed(() => {
 
       <div class="field" v-if="detectedUrls.length === 1">
         <div class="label">{{ t('newTask.filename') }}</div>
-        <n-input v-model:value="filename" :placeholder="detectedUrls[0]?.split('/').pop() || ''" />
+        <n-input v-model:value="filename" :placeholder="filenameFromUrl(detectedUrls[0] || '')" />
       </div>
 
       <div class="field">

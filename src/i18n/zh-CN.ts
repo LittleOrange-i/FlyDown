@@ -78,7 +78,12 @@ export default {
     savePath: '保存路径',
     category: '分类',
     created: '创建时间',
-    errorMsg: '错误信息'
+    errorMsg: '错误信息',
+    logLines: '行',
+    copyAll: '复制全部',
+    copyAllHint: '把整个运行日志复制到剪贴板；也可以在日志框里选中部分文本再用 Ctrl/Cmd+C 复制',
+    logsCopied: '日志已复制到剪贴板',
+    copyFailed: '复制失败，请检查浏览器/系统权限'
   },
   newTask: {
     title: '新建下载任务',

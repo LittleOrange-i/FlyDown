@@ -26,8 +26,14 @@ let manager: DownloadManager | null = null
 let quitting = false
 
 /* ---------------- 单实例 ---------------- */
+// 开发实例使用独立 userData，避免与已安装正式版争抢单例锁和数据库
+if (!app.isPackaged) {
+  app.setPath('userData', join(app.getPath('appData'), 'flydown-dev'))
+}
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
+  // 已有实例在运行：聚焦它而不是退出报错
+  console.log('[main] another FlyDown instance is running, focusing it and quitting this one.')
   app.quit()
 } else {
   app.on('second-instance', () => {
@@ -243,14 +249,42 @@ app.on('window-all-closed', () => {
   // 由 closeToTray 决定；直接隐藏而不是退出（Windows/Linux），mac 常驻
 })
 
+// 全局异常兜底。注意两点：
+// 1. EPIPE（GUI 模式下 stdout/stderr 管道失效）直接忽略——它本身无害，
+//    之前对它记日志会触发 console.error 再次抛 EPIPE，形成无限同步递归，
+//    把事件循环彻底饿死（应用整体假死、日志也不再滚动）。
+// 2. 处理器内部加重入锁：万一记录日志又抛异常，不允许递归进入自身。
+let inFatalHandler = false
 process.on('uncaughtException', (e) => {
-  log.error('uncaughtException:', e)
+  if (inFatalHandler) return
+  if ((e as NodeJS.ErrnoException)?.code === 'EPIPE') return
+  inFatalHandler = true
+  try {
+    log.error('uncaughtException:', e)
+  } finally {
+    inFatalHandler = false
+  }
 })
 process.on('unhandledRejection', (e) => {
-  log.error('unhandledRejection:', e)
+  if (inFatalHandler) return
+  inFatalHandler = true
+  try {
+    log.error('unhandledRejection:', e)
+  } finally {
+    inFatalHandler = false
+  }
 })
-// GUI 模式下 stdout 管道失效（EPIPE）不打崩进程
-process.stdout?.on?.('error', (e: NodeJS.ErrnoException) => {
-  if (e.code === 'EPIPE') return
-  throw e
-})
+
+// 事件循环阻塞探测器：每秒心跳，若实际间隔远超 1s 说明主线程被同步调用堵死。
+// "整个应用卡死"时先看这里——日志出现 BLOCKED 即主进程问题，没有则问题在渲染进程。
+{
+  let last = Date.now()
+  setInterval(() => {
+    const now = Date.now()
+    const drift = now - last - 1000
+    last = now
+    if (drift > 500) {
+      log.error(`[event-loop] 主线程被阻塞约 ${drift}ms（同步调用未让出事件循环）`)
+    }
+  }, 1000).unref()
+}

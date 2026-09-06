@@ -10,6 +10,8 @@ export class SegmentWorker {
   private ac: AbortController | null = null
   readonly meter = { acc: 0, lastAcc: 0, speed: 0 }
   private exited = false
+  /** run() 的 promise，由 spawnWorkers 记录，供 convertToSingleStream 排除调用者自身 */
+  promise: Promise<void> | null = null
 
   constructor(readonly id: number, private task: HttpTask) {}
 

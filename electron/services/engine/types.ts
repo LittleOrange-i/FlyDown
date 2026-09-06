@@ -37,6 +37,8 @@ export interface EngineTaskLike {
   sample(): void
   snapshot(): TaskProgress
   logs(): string[]
+  /** 当前实时速度 bytes/s，供管理器聚合全局速度 */
+  getSpeed(): number
   updateLimit?(): void
   resetInternal?(): void
 }

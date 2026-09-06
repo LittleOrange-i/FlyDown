@@ -27,7 +27,7 @@ import * as http from 'node:http'
 import * as https from 'node:https'
 import { join } from 'node:path'
 import type { TaskRecord, SegmentSnapshot, TaskStatus } from '../../shared/types'
-import { httpRequest } from './probe'
+import { httpRequest, probeUrl } from './probe'
 import { buildProxyAgent } from './probe'
 import { TokenBucket, sleep } from './TokenBucket'
 import { Speedometer } from './speed'
@@ -40,6 +40,24 @@ import { createLogger } from '../logger'
 
 const log = createLogger('http-task')
 const PERSIST_INTERVAL_MS = 700
+
+/**
+ * 同步预分配上限。
+ * 大文件（如 10GB+）的 ftruncateSync 在 NTFS 上会同步把整个文件写零，
+ * 期间主线程被完全阻塞 → 表现为"刚起步没速度 / 界面卡顿 / 删除无响应"，
+ * 已建立的连接也会因为没人读而超时被重置（日志里的 "aborted"）。
+ * 超过该大小改为让 fs.write 按 position 惰性扩展（稀疏写入），效果等同且几乎瞬时。
+ */
+const PREALLOCATE_MAX_BYTES = 64 * 1024 * 1024
+
+/** 瞬时网络错误特征：连接被重置/超时/提前关闭，这类错误重试间隔应短一些。
+ * 注意必须包含本项目自己抛出的中文错误消息（"连接超时"/"连接提前中断"），
+ * 否则服务器短暂僵死几秒就会耗尽普通重试预算，把整个任务判死 */
+const TRANSIENT_ERR_RE =
+  /aborted|ECONNRESET|ECONNABORTED|ETIMEDOUT|socket hang up|EPIPE|premature close|ERR_STREAM_PREMATURE_CLOSE|连接超时|连接提前中断/i
+
+/** 取消/暂停时最多等待 worker 收敛的时间，避免删除任务时干等重试退避 */
+const DRAIN_TIMEOUT_MS = 3000
 
 export class HttpTask {
   readonly record: TaskRecord
@@ -55,11 +73,28 @@ export class HttpTask {
   private lastPersist = 0
   private logLines: string[] = []
   private abortAll = false
+  /** 退化单流转换进行中（防止多个 worker 并发触发） */
+  private converting = false
+  /** 任务已从管理器删除：finalize 看到该标记就不再改名落盘，避免与删除文件竞态 */
+  abandoned = false
 
   constructor(record: TaskRecord, ctx: TaskCtx) {
     this.record = record
     this.ctx = ctx
     this.applyLimit()
+  }
+
+  /**
+   * 后台删除文件（带重试与日志）。
+   * Windows 下刚 close 的句柄可能尚未完全释放、或被杀软/资源管理器短暂占用，
+   * 直接 rm 一次常以 EPERM/EBUSY 失败 —— 之前静默吞掉导致 .part 永远残留。
+   */
+  private async rmFile(path: string) {
+    try {
+      await fs.promises.rm(path, { force: true, maxRetries: 5, retryDelay: 200 })
+    } catch (e) {
+      log.warn('删除文件失败:', path, e)
+    }
   }
 
   /* ============ 状态辅助 ============ */
@@ -152,7 +187,11 @@ export class HttpTask {
   }
 
   private recomputeReceived() {
-    this.record.received = this.segs.reduce((a, s) => a + s.downloaded, 0)
+    // 限制在 [0, totalSize] 区间：避免因服务器数据多发或动态分段导致进度溢出让 UI 显示“已超过总量”
+    let sum = this.segs.reduce((a, s) => a + s.downloaded, 0)
+    if (this.record.totalSize > 0 && sum > this.record.totalSize) sum = this.record.totalSize
+    if (sum < 0) sum = 0
+    this.record.received = sum
   }
 
   /* ============ 生命周期 ============ */
@@ -197,15 +236,13 @@ export class HttpTask {
   private async probeAndInit(st: import('../../shared/types').AppSettings) {
     this.addLog(`探测资源: ${this.record.url}`)
     const proxy = st.proxy.mode === 'manual' ? st.proxy : null
-    const p = await import('./probe').then((m) =>
-      m.probeUrl(this.record.url, {
-        ua: this.record.ua || st.download.userAgent,
-        referer: this.record.referer,
-        cookies: this.record.cookies,
-        proxy,
-        timeoutSec: st.download.timeoutSec
-      })
-    )
+    const p = await probeUrl(this.record.url, {
+      ua: this.record.ua || st.download.userAgent,
+      referer: this.record.referer,
+      cookies: this.record.cookies,
+      proxy,
+      timeoutSec: st.download.timeoutSec
+    })
     if (!this.running) return
     this.record.finalUrl = p.finalUrl
     this.record.totalSize = p.size
@@ -282,13 +319,11 @@ export class HttpTask {
     if (this.record.totalSize < 0) return
     try {
       const proxy = st.proxy.mode === 'manual' ? st.proxy : null
-      const p = await import('./probe').then((m) =>
-        m.probeUrl(this.record.url, {
-          ua: this.record.ua || st.download.userAgent,
-          referer: this.record.referer, cookies: this.record.cookies,
-          proxy, timeoutSec: Math.min(st.download.timeoutSec, 15)
-        })
-      )
+      const p = await probeUrl(this.record.url, {
+        ua: this.record.ua || st.download.userAgent,
+        referer: this.record.referer, cookies: this.record.cookies,
+        proxy, timeoutSec: Math.min(st.download.timeoutSec, 15)
+      })
       if (!this.running) return
       const changed =
         (this.record.etag && p.etag && this.record.etag !== p.etag) ||
@@ -334,20 +369,25 @@ export class HttpTask {
   private async openFileAndSpawn() {
     fs.mkdirSync(this.record.savePath, { recursive: true })
     const partPath = this.partPath()
-    const totalSize = this.record.totalSize
-    if (this.record.received > 0 && fs.existsSync(partPath)) {
+    // 先判断 .part 是否存在，再决定怎么打开：
+    // 之前是先 openSync('w')（会创建文件）再 existsSync，检测永远为真，
+    // 导致 .part 丢失时带着旧进度继续写 → 文件出现永久空洞，续传必然损坏
+    const havePart = fs.existsSync(partPath)
+    if (this.record.received > 0 && havePart) {
       this.fd = fs.openSync(partPath, 'r+')
     } else {
-      this.fd = fs.openSync(partPath, 'w')
-      if (totalSize > 0) fs.ftruncateSync(this.fd, totalSize) // 预分配
-      else fs.ftruncateSync(this.fd, 0)
-      if (this.record.received > 0 && !fs.existsSync(partPath)) {
-        // .part 丢失但进度存在 → 重置
+      if (this.record.received > 0 && !havePart) {
+        // .part 丢失但进度存在 → 进度归零重下
         this.addLog('.part 文件丢失，重新下载')
         this.record.received = 0
         for (const s of this.segs) s.downloaded = 0
         this.persistAllSegments()
       }
+      this.fd = fs.openSync(partPath, 'w')
+      // 只对小文件预分配；大文件交给 fs.write 惰性扩展，避免主线程被写零卡死
+      const totalSize = this.record.totalSize
+      if (totalSize > 0 && totalSize <= PREALLOCATE_MAX_BYTES) fs.ftruncateSync(this.fd, totalSize)
+      else fs.ftruncateSync(this.fd, 0)
     }
 
     await this.setStatus('downloading')
@@ -361,8 +401,10 @@ export class HttpTask {
     this.workerPromises = []
     for (let i = 0; i < want; i++) {
       const w = new SegmentWorker(i, this)
+      const p = w.run()
+      w.promise = p // 记录 promise，便于 convertToSingleStream 排除调用者自身，避免自等待死锁
       this.workers.push(w)
-      this.workerPromises.push(w.run())
+      this.workerPromises.push(p)
     }
     Promise.all(this.workerPromises).catch(() => { /* fail() 已处理 */ })
   }
@@ -441,6 +483,12 @@ export class HttpTask {
     let attempt = 0
     for (;;) {
       if (!this.running || this.abortAll) return
+      // 该分段已经完全下载（剩余字节数 <= 0），直接跳过，不再发起 Range 请求
+      if (seg.end >= 0 && seg.downloaded >= seg.end - seg.start + 1) {
+        this.persistSegmentNow(seg)
+        this.ctx.events.onDirty(this.record.id)
+        return
+      }
       const ac = new AbortController()
       worker.bindAbort(ac)
       try {
@@ -448,20 +496,59 @@ export class HttpTask {
         return
       } catch (e) {
         if (!this.running || this.abortAll || (e instanceof Error && e.name === 'AbortError')) return
+        // 服务器拒绝 Range：多半发生在续传或动态分段边界处
+        if (e instanceof RangeNotSatisfiableError) {
+          // 未知大小的单流段（end=-1）也必须封口，否则 worker 会用同一 offset
+          // 反复发起请求 → 再次 416 → 无限循环请求打爆服务器
+          if (seg.end < 0) {
+            seg.end = seg.start + seg.downloaded - 1
+            if (this.record.totalSize < 0 && this.record.received > 0) {
+              this.record.totalSize = this.record.received
+              db.updateTaskFields(this.record.id, { totalSize: this.record.totalSize })
+            }
+          }
+          this.addLog(`块 #${seg.idx} 已无可用区间，按完成处理`)
+          // 标记该块"已下载完毕"防止后续再尝试；其它块继续
+          if (seg.end >= 0) seg.downloaded = seg.end - seg.start + 1
+          this.recomputeReceived()
+          this.persistSegmentNow(seg)
+          this.ctx.events.onDirty(this.record.id)
+          return
+        }
         const msg = e instanceof Error ? e.message : String(e)
         if (e instanceof RangeNotSupportedError) {
           this.addLog('服务器不支持 Range，退化为单流下载')
-          await this.convertToSingleStream()
+          await this.convertToSingleStream(worker)
           return
         }
+        // 瞬时网络错误（连接重置/超时等）给更大的重试预算：
+        // 大文件收尾阶段一条连接抖动几次就把整个任务判死，是"快结束时报错"的常见来源
+        const transient = TRANSIENT_ERR_RE.test(msg)
+        const maxAttempt = transient ? Math.max(maxRetry * 3, 10) : maxRetry
         attempt++
-        if (attempt > maxRetry) throw new Error(`重试 ${maxRetry} 次后仍失败: ${msg}`)
-        const delay = Math.min(60, st.download.retryDelaySec * Math.pow(2, attempt - 1)) * 1000
-        this.addLog(`块 #${seg.idx} 错误: ${msg}，${delay / 1000}s 后第 ${attempt}/${maxRetry} 次重试`)
-        await sleep(delay)
+        if (attempt > maxAttempt) throw new Error(`重试 ${maxAttempt} 次后仍失败: ${msg}`)
+        // 连接被重置/超时属于瞬时错误：用短固定间隔快速重试（否则会长时间"十几K或没速度"）；
+        // 其它错误（HTTP 4xx/5xx）才走指数退避，避免把服务器打死。
+        const backoff = st.download.retryDelaySec * Math.pow(2, attempt - 1)
+        const delaySec = transient ? Math.min(2, st.download.retryDelaySec) : backoff
+        const delay = Math.min(60, delaySec) * 1000
+        this.addLog(`块 #${seg.idx} 错误: ${msg}，${delay / 1000}s 后第 ${attempt}/${maxAttempt} 次重试`)
+        await this.waitOrAbort(delay)
+        if (!this.running || this.abortAll) return
       } finally {
         worker.bindAbort(new AbortController()) // 解绑
       }
+    }
+  }
+
+  /** 可中断的等待：暂停/取消时立刻返回，不再干等重试退避（否则取消/删除会卡住） */
+  private async waitOrAbort(ms: number): Promise<void> {
+    const step = 200
+    let waited = 0
+    while (waited < ms) {
+      if (!this.running || this.abortAll) return
+      await sleep(Math.min(step, ms - waited))
+      waited += step
     }
   }
 
@@ -498,6 +585,11 @@ export class HttpTask {
       }
       throw new RangeNotSupportedError()
     }
+    // 服务器返回 416：Range 越界。说明该 offset 已经在文件末端之外，按"段已完成"处理
+    if (r.status === 416) {
+      r.res.destroy()
+      throw new RangeNotSatisfiableError()
+    }
     if (expectRange && r.status !== 206 && r.status !== 200) {
       r.res.destroy()
       throw new Error(`HTTP ${r.status} ${r.status === 403 ? '(403 可能需要 Referer/Cookie)' : r.status === 429 ? '(429 请求过于频繁)' : ''}`)
@@ -516,34 +608,61 @@ export class HttpTask {
 
     const fd = this.fd
     let pos = seg.start + seg.downloaded
-    const segEnd = seg.end
+    // 记录请求发起时的边界：若期间该块被"动态分段"切走一半（end 收缩），
+    // 流提前结束属于正常切割结果，而不是"连接提前中断"
+    const endAtStart = seg.end
 
     try {
       for await (const raw of stream) {
         if (!this.running || this.abortAll) return
         let chunk = raw as Buffer
-        // 防止越界（服务器多发的数据）
-        if (segEnd >= 0) {
-          const remain = segEnd + 1 - pos
+        // 防止越界（服务器多发的数据）。
+        // 关键：用实时 seg.end 而不是发起时捕获的快照 —— 该块被动态分段切割后
+        // end 会收缩，旧连接必须立刻停在新边界，否则会覆盖新分块的区间导致数据损坏
+        if (seg.end >= 0) {
+          const remain = seg.end + 1 - pos
           if (remain <= 0) break
           if (chunk.length > remain) chunk = chunk.subarray(0, remain)
         }
         // 限速（任务桶 + 全局桶）
         if (this.taskBucket) await this.taskBucket.acquire(chunk.length)
         await this.ctx.globalBucket.acquire(chunk.length)
+        // 限速 await 期间边界可能又被切割过一次，写盘前再复查一次，
+        // 消除"检查后-写入前"窗口内的越界写（写盘调用前无 await，此处检查是原子的）
+        if (seg.end >= 0) {
+          const remain = seg.end + 1 - pos
+          if (remain <= 0) break
+          if (chunk.length > remain) chunk = chunk.subarray(0, remain)
+        }
         await this.writeChunk(fd, chunk, pos)
         pos += chunk.length
         const got = pos - seg.start
         const delta = got - seg.downloaded
         seg.downloaded = got
-        this.record.received += delta
+        // 单段内不可能超：write 已按 remain 截断；这里仍做一次兜底，避免任何极端情况下 received > totalSize
+        if (this.record.totalSize > 0) {
+          this.record.received = Math.min(this.record.totalSize, this.record.received + delta)
+        } else {
+          this.record.received += delta
+        }
         worker.addBytes(delta)
         this.meter.add(delta)
         this.maybePersist(seg)
       }
       // 流自然结束
-      if (segEnd >= 0 && seg.downloaded < segEnd - seg.start + 1) {
-        throw new Error(`连接提前中断（块 #${seg.idx} 已下载 ${formatSize(seg.downloaded)} / ${formatSize(segEnd - seg.start + 1)}）`)
+      if (seg.end < 0) {
+        // 未知大小（单流）：流结束 = 整个资源已下完，给段封口并回填 totalSize，
+        // 否则该段 remaining 永远是 -1，onWorkerExit 永远等不到"全部完成"
+        seg.end = pos - 1
+        seg.downloaded = pos - seg.start
+        if (this.record.totalSize < 0 && this.record.received > 0) {
+          this.record.totalSize = this.record.received
+          db.updateTaskFields(this.record.id, { totalSize: this.record.totalSize })
+        }
+      } else if (seg.end !== endAtStart) {
+        // 下载期间被动态分段切走了尾部：剩余区间已归属新块，本段到此为止属正常完成
+      } else if (seg.downloaded < seg.end - seg.start + 1) {
+        throw new Error(`连接提前中断（块 #${seg.idx} 已下载 ${formatSize(seg.downloaded)} / ${formatSize(seg.end - seg.start + 1)}）`)
       }
       this.persistSegmentNow(seg)
       this.ctx.events.onDirty(this.record.id)
@@ -580,11 +699,23 @@ export class HttpTask {
     db.updateTaskFields(this.record.id, { received: this.record.received })
   }
 
-  /** 服务器不支持 Range → 重置为单流 */
-  private async convertToSingleStream() {
+  /** 服务器不支持 Range → 重置为单流。current = 触发本次退化的 worker（其 promise 不能等自己） */
+  private async convertToSingleStream(current: SegmentWorker) {
+    // 多个 worker 可能同时发现"不支持 Range"，只允许一个执行退化，其余等待完成
+    if (this.converting) {
+      while (this.converting && this.running) await sleep(100)
+      return
+    }
+    this.converting = true
     this.running = false
-    for (const w of this.workers) w.abort()
-    await Promise.allSettled(this.workerPromises)
+    const others = this.workers.filter((w) => w !== current)
+    for (const w of others) w.abort()
+    // 只等"其它"worker 退出。之前 Promise.allSettled(this.workerPromises) 里包含
+    // 调用者自身的 promise → 等自己结束 → 永久死锁，任务卡死在"下载中"
+    await Promise.race([
+      Promise.allSettled(others.map((w) => w.promise ?? Promise.resolve())),
+      sleep(DRAIN_TIMEOUT_MS)
+    ])
     this.closeFd()
     this.record.segmentCount = 1
     this.record.received = 0
@@ -598,11 +729,19 @@ export class HttpTask {
     if (this.fd < 0) this.fd = fs.openSync(partPath, 'w')
     fs.ftruncateSync(this.fd, 0)
     this.spawnWorkers()
+    this.converting = false
   }
 
   /* ============ 收尾 ============ */
 
   private async finalize() {
+    // 任务已被删除：不再改名落盘，直接清理 .part，避免与后台删除文件竞态留下孤儿文件
+    if (this.abandoned) {
+      this.running = false
+      this.closeFd()
+      void this.rmFile(this.partPath())
+      return
+    }
     this.recomputeReceived()
     this.persistAllSegments()
     this.closeFd()
@@ -618,7 +757,20 @@ export class HttpTask {
         this.record.filename = finalName
         this.record.filePath = join(this.record.savePath, finalName)
       }
-      await fsRename(partPath, this.record.filePath)
+      // Windows 下杀软扫描/资源管理器预读会短暂锁住 .part，rename 直接抛 EPERM。
+      // 收尾就在最后一步，重试几次再判失败，避免"99% 时报错"
+      let renameErr: unknown = null
+      for (let i = 0; i < 5; i++) {
+        try {
+          await fsRename(partPath, this.record.filePath)
+          renameErr = null
+          break
+        } catch (e) {
+          renameErr = e
+          await sleep(200 * (i + 1))
+        }
+      }
+      if (renameErr) throw renameErr instanceof Error ? renameErr : new Error(String(renameErr))
     }
     db.updateTaskFields(this.record.id, {
       filename: this.record.filename, received: this.record.received
@@ -638,12 +790,29 @@ export class HttpTask {
 
   /* ============ 暂停 / 取消 ============ */
 
+  /**
+   * 等待 worker 收敛。每轮 abort + 等待 DRAIN_TIMEOUT_MS，最多 3 轮。
+   * worker 可能卡在限速等待或读流里，无限期等待会让"暂停/删除"看起来没反应；
+   * 单轮超时后又不再补发 abort，个别重试中的连接会继续跑，所以按轮补发。
+   */
+  private async drainWorkers(): Promise<void> {
+    for (let round = 0; round < 3; round++) {
+      for (const w of this.workers) w.abort()
+      // hasExited 在 worker run() 的 finally 中置位，代表连接循环真正退出
+      if (this.workers.every((w) => w.hasExited)) return
+      await Promise.race([
+        Promise.allSettled(this.workers.map((w) => w.promise ?? Promise.resolve())),
+        sleep(DRAIN_TIMEOUT_MS)
+      ])
+      if (this.workers.every((w) => w.hasExited)) return
+    }
+  }
+
   async pause(): Promise<void> {
     if (!this.running) return
     this.running = false
     this.abortAll = true
-    for (const w of this.workers) w.abort()
-    await Promise.allSettled(this.workerPromises)
+    await this.drainWorkers()
     this.persistAllSegments()
     this.closeFd()
     await this.setStatus('paused')
@@ -652,17 +821,19 @@ export class HttpTask {
   async cancel(): Promise<void> {
     this.running = false
     this.abortAll = true
-    for (const w of this.workers) w.abort()
-    await Promise.allSettled(this.workerPromises)
+    await this.drainWorkers()
     this.closeFd()
-    try { fs.rmSync(this.partPath(), { force: true }) } catch { /* ignore */ }
+    // 后台异步删除：大文件 rm 放后台避免阻塞调用方（IPC），失败会记日志而不是静默吞掉
+    void this.rmFile(this.partPath())
     await this.setStatus('canceled')
   }
 
   /** 删除文件（删除任务且不保留文件时调用） */
   removeFile() {
-    try { fs.rmSync(this.partPath(), { force: true }) } catch { /* ignore */ }
-    try { fs.rmSync(this.record.filePath, { force: true }) } catch { /* ignore */ }
+    // 标记废弃 + 后台异步删除：不管是 .part 还是已完成的正式文件，都不该阻塞调用方
+    this.abandoned = true
+    void this.rmFile(this.partPath())
+    void this.rmFile(this.record.filePath)
   }
 
   private closeFd() {
@@ -677,6 +848,14 @@ class RangeNotSupportedError extends Error {
   constructor() {
     super('服务器不支持 Range 分块')
     this.name = 'RangeNotSupportedError'
+  }
+}
+
+/** 服务器返回 416 (Requested Range Not Satisfiable)：Range 已超出文件末端，标记段已完成 */
+class RangeNotSatisfiableError extends Error {
+  constructor() {
+    super('服务器返回 HTTP 416 (Requested Range Not Satisfiable)')
+    this.name = 'RangeNotSatisfiableError'
   }
 }
 

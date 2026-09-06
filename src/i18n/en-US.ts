@@ -78,7 +78,12 @@ export default {
     savePath: 'Save Path',
     category: 'Category',
     created: 'Created',
-    errorMsg: 'Error'
+    errorMsg: 'Error',
+    logLines: 'lines',
+    copyAll: 'Copy All',
+    copyAllHint: 'Copy the full log to clipboard. You can also select text in the log and press Ctrl/Cmd+C to copy a portion.',
+    logsCopied: 'Logs copied to clipboard',
+    copyFailed: 'Copy failed. Please check browser/system permissions.'
   },
   newTask: {
     title: 'New Download Task',
