@@ -1,0 +1,54 @@
+{
+  "name": "flydown",
+  "version": "1.0.0",
+  "description": "FlyDown - 多线程下载器（IDM-like multi-threaded download manager built on Electron）",
+  "main": "./out/main/index.js",
+  "author": "FlyDown Team",
+  "homepage": "https://github.com/flydown/flydown",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "tsc --noEmit",
+    "postinstall": "node scripts/postinstall.mjs",
+    "icons": "node scripts/gen-icons.mjs",
+    "test:engine": "tsx scripts/test-engine.mjs",
+    "dist": "electron-vite build && electron-builder",
+    "dist:win": "electron-vite build && electron-builder --win",
+    "dist:mac": "electron-vite build && electron-builder --mac",
+    "dist:linux": "electron-vite build && electron-builder --linux"
+  },
+  "dependencies": {
+    "basic-ftp": "^5.0.5",
+    "better-sqlite3": "^11.10.0",
+    "https-proxy-agent": "^7.0.6",
+    "socks-proxy-agent": "^8.0.5",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.11",
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "electron-vite": "^2.3.0",
+    "naive-ui": "^2.40.3",
+    "pinia": "^2.3.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vue": "^3.5.13",
+    "vue-i18n": "^10.0.5",
+    "vue-router": "^4.5.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "better-sqlite3",
+      "electron",
+      "esbuild",
+      "vue-demi"
+    ]
+  }
+}
