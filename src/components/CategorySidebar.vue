@@ -1,0 +1,214 @@
+<script setup lang="ts">
+/** 左侧分类导航栏 */
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import FdIcon from './FdIcon.vue'
+import { useTasksStore } from '../stores/tasks'
+import type { CategoryKey } from '../../electron/shared/types'
+
+const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
+const tasks = useTasksStore()
+
+interface NavItem {
+  key: string
+  label: string
+  d: string
+  count?: number
+  to?: string
+}
+
+const ICONS = {
+  all: 'M4 6h16|M4 12h16|M4 18h10',
+  download: 'M12 4v10|m8 14 4 4 4-4|M5 20h14',
+  wait: 'M12 7v5l3 3|M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
+  check: 'M4 12l5 5L20 7',
+  error: 'M12 8v5|M12 16v.01|M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
+  video: 'M4 6h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z|m16 10 5-3v10l-5-3',
+  audio: 'M9 18V6l10-2v12|M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0z|m19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  document: 'M7 3h7l5 5v13H7V3z|m14 3v5h5',
+  image: 'M4 5h16v14H4V5z|m6 15 4-4 3 3 3-3 4 4',
+  archive: 'M4 4h16v5H4V4z|m5 9v11h14V9|M10 13h4',
+  program: 'M12 2l8 4.5v9L12 20l-8-4.5v-9L12 2z|m12 7v10|m7.7 9.5 8.6 5|m16.3 9.5-8.6 5',
+  media: 'M15 10l5-3v10l-5-3|m15 10H4a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-7z',
+  settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|m19.4 12a7.4 7.4 0 0 0-.1-1.2l2-1.5-2-3.5-2.4 1a7.5 7.5 0 0 0-2-1.2L14.5 3h-5L9 5.6a7.5 7.5 0 0 0-2 1.2l-2.4-1-2 3.5 2 1.5a7.4 7.4 0 0 0 0 2.4l-2 1.5 2 3.5 2.4-1a7.5 7.5 0 0 0 2 1.2L9.5 21h5l.4-2.6a7.5 7.5 0 0 0 2-1.2l2.4 1 2-3.5-2-1.5c.07-.4.1-.8.1-1.2z',
+  about: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|m12 8v.01|M12 11v6'
+}
+
+const statusNav = computed<NavItem[]>(() => [
+  { key: 'all', label: t('nav.all'), d: ICONS.all, count: tasks.counts.all },
+  { key: 'downloading', label: t('nav.downloading'), d: ICONS.download, count: tasks.counts.active },
+  { key: 'waiting', label: t('nav.waiting'), d: ICONS.wait, count: tasks.counts.waiting },
+  { key: 'completed', label: t('nav.completed'), d: ICONS.check, count: tasks.counts.completed },
+  { key: 'failed', label: t('nav.failed'), d: ICONS.error, count: tasks.counts.failed }
+])
+
+const categoryNav = computed<NavItem[]>(() => {
+  const cats: CategoryKey[] = ['video', 'audio', 'document', 'image', 'archive', 'program', 'other']
+  return cats.map((c) => ({
+    key: `cat-${c}`,
+    label: t(`nav.${c}`),
+    d: ICONS[c as keyof typeof ICONS] ?? ICONS.all,
+    count: tasks.counts[c]
+  }))
+})
+
+const mainNav = computed<NavItem[]>(() => [
+  { key: 'media', label: t('nav.media'), d: ICONS.media, to: '/media' },
+  { key: 'settings', label: t('nav.settings'), d: ICONS.settings, to: '/settings' },
+  { key: 'about', label: t('nav.about'), d: ICONS.about, to: '/about' }
+])
+
+function clickStatus(item: NavItem) {
+  router.push('/')
+  tasks.filter.status = item.key as never
+  tasks.filter.category = 'all'
+}
+
+function clickCategory(item: NavItem) {
+  router.push('/')
+  tasks.filter.category = item.key.replace('cat-', '') as never
+  tasks.filter.status = 'all'
+}
+
+function clickMain(item: NavItem) {
+  if (item.to) router.push(item.to)
+}
+
+function isActive(item: NavItem): boolean {
+  if (route.path !== '/' && item.to) return route.path === item.to
+  if (route.path === '/') {
+    if (item.key.startsWith('cat-')) {
+      return tasks.filter.category === item.key.replace('cat-', '')
+    }
+    if (['all', 'downloading', 'waiting', 'completed', 'failed'].includes(item.key)) {
+      return tasks.filter.category === 'all' && tasks.filter.status === item.key
+    }
+  }
+  return false
+}
+</script>
+
+<template>
+  <aside class="sidebar">
+    <div class="side-group">
+      <button
+        v-for="item in statusNav"
+        :key="item.key"
+        class="side-item"
+        :class="{ active: isActive(item) }"
+        @click="clickStatus(item)"
+      >
+        <FdIcon :d="item.d" />
+        <span class="side-label">{{ item.label }}</span>
+        <span v-if="item.count" class="side-count">{{ item.count }}</span>
+      </button>
+    </div>
+
+    <div class="side-group">
+      <div class="side-title">{{ $t('nav.other') === '其他' ? '分类' : 'Categories' }}</div>
+      <button
+        v-for="item in categoryNav"
+        :key="item.key"
+        class="side-item"
+        :class="{ active: isActive(item) }"
+        @click="clickCategory(item)"
+      >
+        <FdIcon :d="item.d" />
+        <span class="side-label">{{ item.label }}</span>
+        <span v-if="item.count" class="side-count">{{ item.count }}</span>
+      </button>
+    </div>
+
+    <div class="side-spacer"></div>
+
+    <div class="side-group">
+      <button
+        v-for="item in mainNav"
+        :key="item.key"
+        class="side-item"
+        :class="{ active: isActive(item) }"
+        @click="clickMain(item)"
+      >
+        <FdIcon :d="item.d" />
+        <span class="side-label">{{ item.label }}</span>
+      </button>
+    </div>
+  </aside>
+</template>
+
+<style scoped>
+.sidebar {
+  width: 198px;
+  flex-shrink: 0;
+  background: var(--fd-surface);
+  border-right: 1px solid var(--fd-border);
+  display: flex;
+  flex-direction: column;
+  padding: 10px 8px;
+  gap: 14px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.side-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.side-title {
+  font-size: 11px;
+  color: var(--fd-text-3);
+  padding: 2px 10px 4px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+}
+.side-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: none;
+  background: transparent;
+  color: var(--fd-text-2);
+  padding: 7px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  transition: background 0.15s, color 0.15s;
+  text-align: left;
+  width: 100%;
+  flex-shrink: 0;
+}
+.side-item:hover {
+  background: var(--fd-hover);
+  color: var(--fd-text);
+}
+.side-item.active {
+  background: var(--fd-active);
+  color: var(--fd-primary);
+  font-weight: 600;
+}
+.side-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-count {
+  font-size: 11px;
+  color: var(--fd-text-3);
+  background: var(--fd-hover);
+  border-radius: 9px;
+  padding: 1px 7px;
+  min-width: 18px;
+  text-align: center;
+}
+.side-item.active .side-count {
+  color: var(--fd-primary);
+  background: rgba(79, 124, 255, 0.14);
+}
+.side-spacer {
+  flex: 1;
+}
+</style>

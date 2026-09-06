@@ -1,0 +1,112 @@
+/* FlyDown 全局样式 */
+
+:root {
+  --fd-gradient: linear-gradient(135deg, #4f7cff 0%, #22d3ee 100%);
+  --fd-primary: #4f7cff;
+  --fd-cyan: #22d3ee;
+  --fd-radius: 10px;
+  --titlebar-height: 42px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body {
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Display', 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  font-size: 13px;
+}
+
+/* 数字可选中 */
+.fd-selectable {
+  user-select: text;
+}
+
+/* 自定义滚动条 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.35);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.55);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 渐变文字 */
+.fd-gradient-text {
+  background: var(--fd-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  font-weight: 700;
+}
+
+/* 单行省略 */
+.fd-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 进度条渐变覆盖 */
+.fd-progress .n-progress-graph-line-fill {
+  background: var(--fd-gradient) !important;
+}
+
+/* 空状态 */
+.fd-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 12px;
+  opacity: 0.55;
+  padding-bottom: 60px;
+}
+.fd-empty svg {
+  width: 72px;
+  height: 72px;
+}
+
+/* 动画 */
+@keyframes fd-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.fd-fade-up {
+  animation: fd-fade-up 0.25s ease both;
+}
+
+/* 拖拽高亮 */
+.fd-drop-active {
+  outline: 2px dashed var(--fd-primary);
+  outline-offset: -8px;
+  border-radius: var(--fd-radius);
+  background: rgba(79, 124, 255, 0.06);
+}
