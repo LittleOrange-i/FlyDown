@@ -26,6 +26,8 @@ export default {
     newTask: 'New Download',
     startAll: 'Start All',
     pauseAll: 'Pause All',
+    startSelected: 'Start Selected ({n})',
+    pauseSelected: 'Pause Selected ({n})',
     search: 'Search tasks...',
     theme: 'Theme',
     settings: 'Settings',

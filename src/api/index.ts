@@ -21,8 +21,9 @@ export const api = {
   cancelTask: (id: string) => b.invoke('task:cancel', { id }),
   deleteTasks: (ids: string[], keepFile: boolean) => b.invoke('task:delete', { ids, keepFile }),
   restartTask: (id: string) => b.invoke('task:restart', { id }),
-  pauseAll: () => b.invoke('task:pauseAll', null),
-  resumeAll: () => b.invoke('task:resumeAll', null),
+  // ids 为空表示作用于全部任务
+  pauseAll: (ids?: string[]) => b.invoke('task:pauseAll', ids?.length ? { ids } : null),
+  resumeAll: (ids?: string[]) => b.invoke('task:resumeAll', ids?.length ? { ids } : null),
   updateTask: (
     id: string,
     patch: Partial<Pick<TaskRecord, 'filename' | 'savePath' | 'priority' | 'speedLimitKB'>>

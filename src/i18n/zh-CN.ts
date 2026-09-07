@@ -26,6 +26,8 @@ export default {
     newTask: '新建下载',
     startAll: '开始全部',
     pauseAll: '暂停全部',
+    startSelected: '开始所选 ({n})',
+    pauseSelected: '暂停所选 ({n})',
     search: '搜索任务...',
     theme: '主题',
     settings: '设置',

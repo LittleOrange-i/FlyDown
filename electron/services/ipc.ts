@@ -87,8 +87,8 @@ export function registerIpc(deps: IpcDeps) {
     return true
   })
   handle('task:restart', (p) => deps.manager.restart(p.id))
-  handle('task:pauseAll', () => deps.manager.pauseAll())
-  handle('task:resumeAll', () => deps.manager.resumeAll())
+  handle('task:pauseAll', (p) => deps.manager.pauseAll(p?.ids))
+  handle('task:resumeAll', (p) => deps.manager.resumeAll(p?.ids))
   handle('task:update', (p) => deps.manager.updateTask(p.id, p.patch))
 
   /* ---- settings ---- */

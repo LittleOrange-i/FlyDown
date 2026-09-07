@@ -228,8 +228,9 @@ export interface IpcChannels {
   'task:cancel': { payload: { id: string }; result: boolean }
   'task:delete': { payload: { ids: string[]; keepFile: boolean }; result: boolean }
   'task:restart': { payload: { id: string }; result: boolean }
-  'task:pauseAll': { payload: null; result: boolean }
-  'task:resumeAll': { payload: null; result: boolean }
+  // ids 为空/缺省表示作用于全部任务
+  'task:pauseAll': { payload: { ids?: string[] } | null; result: boolean }
+  'task:resumeAll': { payload: { ids?: string[] } | null; result: boolean }
   'task:update': { payload: { id: string; patch: Partial<Pick<TaskRecord, 'filename' | 'savePath' | 'priority' | 'speedLimitKB'>> }; result: boolean }
   // settings
   'settings:get': { payload: null; result: AppSettings }

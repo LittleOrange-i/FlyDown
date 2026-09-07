@@ -345,16 +345,24 @@ export class DownloadManager {
     return true
   }
 
-  async pauseAll(): Promise<boolean> {
-    for (const t of this.tasks.values()) {
+  /** 解析批量操作目标：传入 ids 时只处理这些任务，否则处理全部任务 */
+  private resolveTargets(ids?: string[]): EngineTaskLike[] {
+    if (!ids || !ids.length) return [...this.tasks.values()]
+    return ids
+      .map((id) => this.tasks.get(id))
+      .filter((t): t is EngineTaskLike => !!t)
+  }
+
+  async pauseAll(ids?: string[]): Promise<boolean> {
+    for (const t of this.resolveTargets(ids)) {
       const s = t.record.status
       if (s === 'downloading' || s === 'probing' || s === 'waiting') await this.pause(t.record.id)
     }
     return true
   }
 
-  async resumeAll(): Promise<boolean> {
-    for (const t of this.tasks.values()) {
+  async resumeAll(ids?: string[]): Promise<boolean> {
+    for (const t of this.resolveTargets(ids)) {
       if (t.record.status === 'paused' || t.record.status === 'failed') await this.resume(t.record.id)
     }
     return true

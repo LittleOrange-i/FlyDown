@@ -73,6 +73,11 @@ export const useTasksStore = defineStore('tasks', {
     },
     detailSegments(state): SegmentSnapshot[] {
       return state.detailId ? state.segmentsById.get(state.detailId) ?? [] : []
+    },
+    /** 当前列表（已过滤）中被勾选的行：批量操作以"看得见的勾选"为准 */
+    selectedRows(): TaskRow[] {
+      if (!this.selectedIds.size) return []
+      return this.filtered.filter((t) => this.selectedIds.has(t.id))
     }
   },
   actions: {
@@ -143,16 +148,32 @@ export const useTasksStore = defineStore('tasks', {
       this.selectedIds.delete(id)
     },
     async removeSelected(keepFile: boolean) {
-      const ids = [...this.selectedIds]
+      const ids = this.selectedRows.map((t) => t.id)
       if (!ids.length) return
       await api.deleteTasks(ids, keepFile)
-      this.selectedIds.clear()
+      for (const id of ids) this.selectedIds.delete(id)
     },
     async pauseAll() {
       await api.pauseAll()
     },
     async resumeAll() {
       await api.resumeAll()
+    },
+    /** 只暂停勾选的任务（已完成/已暂停等不可暂停的任务会被跳过） */
+    async pauseSelected() {
+      const ids = this.selectedRows
+        .filter((t) => ['downloading', 'probing', 'waiting'].includes(t.status))
+        .map((t) => t.id)
+      if (!ids.length) return
+      await api.pauseAll(ids)
+    },
+    /** 只开始勾选的任务（仅处理暂停/失败状态） */
+    async resumeSelected() {
+      const ids = this.selectedRows
+        .filter((t) => t.status === 'paused' || t.status === 'failed')
+        .map((t) => t.id)
+      if (!ids.length) return
+      await api.resumeAll(ids)
     },
     async copyUrl(id: string) {
       const rec = this.byId.get(id)

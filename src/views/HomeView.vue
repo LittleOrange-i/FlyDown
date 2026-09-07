@@ -23,18 +23,41 @@ const search = computed({
 
 const hasActive = computed(() => tasks.counts.active > 0)
 
+// 工具条的"开始/暂停"遵循：有勾选时只作用于勾选任务，无勾选时作用于当前列表全部
+const selectedCount = computed(() => tasks.selectedRows.length)
+const selectedPausable = computed(
+  () => tasks.selectedRows.filter((t) => ['downloading', 'probing', 'waiting'].includes(t.status)).length
+)
+const selectedResumable = computed(
+  () => tasks.selectedRows.filter((t) => t.status === 'paused' || t.status === 'failed').length
+)
+const canPause = computed(() =>
+  selectedCount.value ? selectedPausable.value > 0 : hasActive.value
+)
+const canStart = computed(() =>
+  selectedCount.value ? selectedResumable.value > 0 : tasks.counts.paused + tasks.counts.failed > 0
+)
+const startTip = computed(() =>
+  selectedCount.value ? t('toolbar.startSelected', { n: selectedCount.value }) : t('toolbar.startAll')
+)
+const pauseTip = computed(() =>
+  selectedCount.value ? t('toolbar.pauseSelected', { n: selectedCount.value }) : t('toolbar.pauseAll')
+)
+
 async function onNewTask() {
   app.openNewTask('')
 }
 
 async function onStartAll() {
-  await tasks.resumeAll()
-  message.success(t('toolbar.startAll'))
+  if (selectedCount.value) await tasks.resumeSelected()
+  else await tasks.resumeAll()
+  message.success(startTip.value)
 }
 
 async function onPauseAll() {
-  await tasks.pauseAll()
-  message.success(t('toolbar.pauseAll'))
+  if (selectedCount.value) await tasks.pauseSelected()
+  else await tasks.pauseAll()
+  message.success(pauseTip.value)
 }
 
 function toggleTheme() {
@@ -67,23 +90,23 @@ function onThemeSelect(key: string) {
         </n-button>
         <n-tooltip trigger="hover">
           <template #trigger>
-            <n-button quaternary size="small" :disabled="!hasActive" @click="onPauseAll">
+            <n-button quaternary size="small" :disabled="!canPause" @click="onPauseAll">
               <template #icon>
                 <FdIcon d="M8 5v14|M16 5v14" />
               </template>
             </n-button>
           </template>
-          {{ t('toolbar.pauseAll') }}
+          {{ pauseTip }}
         </n-tooltip>
         <n-tooltip trigger="hover">
           <template #trigger>
-            <n-button quaternary size="small" @click="onStartAll">
+            <n-button quaternary size="small" :disabled="!canStart" @click="onStartAll">
               <template #icon>
                 <FdIcon d="M7 4l14 8-14 8V4z" />
               </template>
             </n-button>
           </template>
-          {{ t('toolbar.startAll') }}
+          {{ startTip }}
         </n-tooltip>
       </div>
       <div class="right">
