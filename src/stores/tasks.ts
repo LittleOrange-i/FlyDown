@@ -159,6 +159,16 @@ export const useTasksStore = defineStore('tasks', {
     async resumeAll() {
       await api.resumeAll()
     },
+    /** 扫描失效任务（目标文件已被移动/删除），返回任务 id */
+    async findInvalid(): Promise<string[]> {
+      return api.findInvalidTasks()
+    },
+    /** 清除失效任务：文件已不存在，只删记录不删文件 */
+    async clearInvalid(ids: string[]) {
+      if (!ids.length) return
+      await api.deleteTasks(ids, true)
+      for (const id of ids) this.selectedIds.delete(id)
+    },
     /** 只暂停勾选的任务（已完成/已暂停等不可暂停的任务会被跳过） */
     async pauseSelected() {
       const ids = this.selectedRows

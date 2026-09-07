@@ -2,6 +2,7 @@
  * 下载管理器：任务队列调度 / 并发控制 / 进度与速度聚合 / 事件推送。
  * 与 Electron 解耦（不 import electron），可被测试脚本直接驱动。
  */
+import { existsSync } from 'node:fs'
 import type {
   CreateTaskOptions, TaskRecord, TaskProgress, Priority, TaskKind, CategoryKey
 } from '../../shared/types'
@@ -322,6 +323,29 @@ export class DownloadManager {
     // 腾出并发名额，让排队的任务补位
     this.schedule()
     return true
+  }
+
+  /**
+   * 扫描"幽灵任务"：任务记录还在，但磁盘上的目标文件已经被移动或删除。
+   * - 进行中（下载/连接/等待）的任务不判定，此时文件本来就可能还没落盘；
+   * - 已完成任务：目标文件不存在即失效；
+   * - 其他任务：已有下载进度却连 .part 都没了，续传数据已丢失才算失效
+   *   （从未开始、进度为 0 的任务不算，避免误删刚创建还没启动的任务）。
+   */
+  findInvalidTaskIds(): string[] {
+    const ids: string[] = []
+    for (const t of this.tasks.values()) {
+      const r = t.record
+      if (['downloading', 'probing', 'waiting'].includes(r.status)) continue
+      if (!r.filePath) continue
+      if (existsSync(r.filePath)) continue
+      if (r.status === 'completed') {
+        ids.push(r.id)
+        continue
+      }
+      if (r.received > 0 && !existsSync(`${r.filePath}.part`)) ids.push(r.id)
+    }
+    return ids
   }
 
   async restart(id: string): Promise<boolean> {

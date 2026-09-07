@@ -86,6 +86,7 @@ export function registerIpc(deps: IpcDeps) {
     for (const id of p.ids) void deps.manager.delete(id, p.keepFile)
     return true
   })
+  handle('task:findInvalid', () => deps.manager.findInvalidTaskIds())
   handle('task:restart', (p) => deps.manager.restart(p.id))
   handle('task:pauseAll', (p) => deps.manager.pauseAll(p?.ids))
   handle('task:resumeAll', (p) => deps.manager.resumeAll(p?.ids))

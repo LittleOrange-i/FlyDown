@@ -98,7 +98,7 @@ export function extCategory(filename: string): CategoryKey {
 /** 渲染进程允许调用的 IPC 通道（preload 白名单） */
 export const INVOKE_CHANNELS = [
   'task:create', 'task:list', 'task:detail', 'task:pause', 'task:resume', 'task:cancel',
-  'task:delete', 'task:restart', 'task:pauseAll', 'task:resumeAll', 'task:update',
+  'task:delete', 'task:findInvalid', 'task:restart', 'task:pauseAll', 'task:resumeAll', 'task:update',
   'settings:get', 'settings:set', 'settings:export', 'settings:import',
   'dialog:pickDir', 'dialog:saveFile',
   'shell:openPath', 'shell:showItemInFolder', 'shell:openExternal',

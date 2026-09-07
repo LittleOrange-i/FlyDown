@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 主界面：工具栏 + 任务列表 */
 import { useI18n } from 'vue-i18n'
-import { NButton, NInput, NTooltip, NDropdown, NIcon, useMessage } from 'naive-ui'
+import { NButton, NInput, NTooltip, NDropdown, NIcon, useMessage, useDialog } from 'naive-ui'
 import { computed, ref } from 'vue'
 import FdIcon from '../components/FdIcon.vue'
 import TaskRow from '../components/TaskRow.vue'
@@ -14,6 +14,7 @@ const tasks = useTasksStore()
 const app = useAppStore()
 const settings = useSettingsStore()
 const message = useMessage()
+const dialog = useDialog()
 
 const searchRef = ref()
 const search = computed({
@@ -58,6 +59,32 @@ async function onPauseAll() {
   if (selectedCount.value) await tasks.pauseSelected()
   else await tasks.pauseAll()
   message.success(pauseTip.value)
+}
+
+// 清除失效任务：先扫描磁盘上的目标文件，确认后再删记录
+const clearing = ref(false)
+async function onClearInvalid() {
+  if (clearing.value) return
+  clearing.value = true
+  try {
+    const ids = await tasks.findInvalid()
+    if (!ids.length) {
+      message.info(t('task.noInvalid'))
+      return
+    }
+    dialog.warning({
+      title: t('toolbar.clearInvalid'),
+      content: t('task.clearInvalidConfirm', { n: ids.length }),
+      positiveText: t('common.delete'),
+      negativeText: t('common.cancel'),
+      onPositiveClick: async () => {
+        await tasks.clearInvalid(ids)
+        message.success(t('task.clearedInvalid', { n: ids.length }))
+      }
+    })
+  } finally {
+    clearing.value = false
+  }
 }
 
 function toggleTheme() {
@@ -107,6 +134,22 @@ function onThemeSelect(key: string) {
             </n-button>
           </template>
           {{ startTip }}
+        </n-tooltip>
+        <n-tooltip trigger="hover">
+          <template #trigger>
+            <n-button
+              quaternary
+              size="small"
+              :disabled="!tasks.counts.all"
+              :loading="clearing"
+              @click="onClearInvalid"
+            >
+              <template #icon>
+                <FdIcon d="M4 7h16|M10 4h4|M6 7l1 13h10l1-13|M10 11v6|M14 11v6" />
+              </template>
+            </n-button>
+          </template>
+          {{ t('toolbar.clearInvalid') }}
         </n-tooltip>
       </div>
       <div class="right">

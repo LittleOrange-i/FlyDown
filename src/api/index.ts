@@ -20,6 +20,7 @@ export const api = {
   resumeTask: (id: string) => b.invoke('task:resume', { id }),
   cancelTask: (id: string) => b.invoke('task:cancel', { id }),
   deleteTasks: (ids: string[], keepFile: boolean) => b.invoke('task:delete', { ids, keepFile }),
+  findInvalidTasks: () => b.invoke('task:findInvalid', null) as Promise<string[]>,
   restartTask: (id: string) => b.invoke('task:restart', { id }),
   // ids 为空表示作用于全部任务
   pauseAll: (ids?: string[]) => b.invoke('task:pauseAll', ids?.length ? { ids } : null),

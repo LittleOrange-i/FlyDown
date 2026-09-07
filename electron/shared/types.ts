@@ -227,6 +227,8 @@ export interface IpcChannels {
   'task:resume': { payload: { id: string }; result: boolean }
   'task:cancel': { payload: { id: string }; result: boolean }
   'task:delete': { payload: { ids: string[]; keepFile: boolean }; result: boolean }
+  // 扫描"幽灵任务"：目标文件已被移动/删除的任务 id
+  'task:findInvalid': { payload: null; result: string[] }
   'task:restart': { payload: { id: string }; result: boolean }
   // ids 为空/缺省表示作用于全部任务
   'task:pauseAll': { payload: { ids?: string[] } | null; result: boolean }
