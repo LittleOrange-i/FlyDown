@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FlyDown Takeover",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "FlyDown 浏览器接管：将浏览器下载转交给 FlyDown 多线程下载，并嗅探网页视频资源。",
   "permissions": ["downloads", "storage", "webRequest", "notifications", "tabs", "alarms"],
   "host_permissions": ["<all_urls>"],

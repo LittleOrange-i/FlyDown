@@ -2,7 +2,7 @@ import type { AppSettings, CategoryKey } from './types'
 
 export const APP_ID = 'com.flydown.app'
 export const APP_NAME = 'FlyDown'
-export const APP_VERSION = '1.0.1'
+export const APP_VERSION = '1.0.2'
 
 /** 默认 User-Agent（现代 Chrome，减少服务器拒绝） */
 export const DEFAULT_UA =

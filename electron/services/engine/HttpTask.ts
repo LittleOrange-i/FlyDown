@@ -59,6 +59,15 @@ const TRANSIENT_ERR_RE =
 /** 取消/暂停时最多等待 worker 收敛的时间，避免删除任务时干等重试退避 */
 const DRAIN_TIMEOUT_MS = 3000
 
+/**
+ * 重新解析"最终地址"的最小间隔与最大次数。
+ * 重定向后的地址常带一次性签名（对象存储 / CDN 的 auth_key、OSS 的 Expires 等），
+ * 有效期往往只有几十分钟，大文件下载途中会失效 → 分块请求开始返回 403/404。
+ * 这时要用原始 URL 重新探测一次拿到新地址，但必须节流以免把源站打爆。
+ */
+const FINAL_URL_REFRESH_INTERVAL_MS = 30_000
+const FINAL_URL_REFRESH_MAX = 5
+
 export class HttpTask {
   readonly record: TaskRecord
   private ctx: TaskCtx
@@ -75,6 +84,9 @@ export class HttpTask {
   private abortAll = false
   /** 退化单流转换进行中（防止多个 worker 并发触发） */
   private converting = false
+  /** 上次重新解析最终地址的时间戳 / 次数（见 FINAL_URL_REFRESH_*） */
+  private lastFinalUrlRefresh = 0
+  private finalUrlRefreshCount = 0
   /** 任务已从管理器删除：finalize 看到该标记就不再改名落盘，避免与删除文件竞态 */
   abandoned = false
 
@@ -207,6 +219,8 @@ export class HttpTask {
     this.running = true
     this.abortAll = false
     this.finalizing = false
+    this.lastFinalUrlRefresh = 0
+    this.finalUrlRefreshCount = 0
     this.meter = new Speedometer()
     try {
       await this.prepare()
@@ -250,6 +264,12 @@ export class HttpTask {
       timeoutSec: st.download.timeoutSec
     })
     if (!this.running) return
+    // 探测会手动跟随重定向：真正的数据地址（多为 CDN / 对象存储）与原始链接往往不同主机，
+    // 后续所有分块都直连 finalUrl，少一次跳转 = 少一次握手，多线程才能跑满
+    if (p.finalUrl && p.finalUrl !== this.record.url && p.finalUrl !== this.record.finalUrl) {
+      const host = (() => { try { return new URL(p.finalUrl).host } catch { return '' } })()
+      this.addLog(`已解析重定向 → ${host || p.finalUrl}`)
+    }
     this.record.finalUrl = p.finalUrl
     this.record.totalSize = p.size
     this.record.etag = p.etag
@@ -319,10 +339,16 @@ export class HttpTask {
     return { idx, start, end, downloaded: 0, worker: -1, bytesAccum: 0, lastBytes: 0, speed: 0 }
   }
 
-  /** 续传前校验 ETag / Last-Modified */
+  /** 续传前校验 ETag / Last-Modified，并刷新重定向后的最终地址 */
   private async revalidate(st: import('../../shared/types').AppSettings) {
-    if (!this.record.etag && !this.record.lastModified) return // 无法校验，直接续
-    if (this.record.totalSize < 0) return
+    // 需要探测的三种情况：有校验依据、大小未知（上次探测可能没拿到）、
+    // 用了重定向地址（签名类地址每次续传都必须换新的，否则一恢复就 403）
+    const needProbe =
+      !!this.record.etag ||
+      !!this.record.lastModified ||
+      this.record.totalSize < 0 ||
+      (!!this.record.finalUrl && this.record.finalUrl !== this.record.url)
+    if (!needProbe) return
     try {
       const proxy = st.proxy.mode === 'manual' ? st.proxy : null
       const p = await probeUrl(this.record.url, {
@@ -331,6 +357,11 @@ export class HttpTask {
         proxy, timeoutSec: Math.min(st.download.timeoutSec, 15)
       })
       if (!this.running) return
+      // 最终地址可能带有效期，续传时无条件换成最新解析结果
+      if (p.finalUrl && p.finalUrl !== this.record.finalUrl) {
+        this.record.finalUrl = p.finalUrl
+        db.updateTaskFields(this.record.id, { finalUrl: p.finalUrl })
+      }
       const changed =
         (this.record.etag && p.etag && this.record.etag !== p.etag) ||
         (this.record.lastModified && p.lastModified && this.record.lastModified !== p.lastModified) ||
@@ -338,9 +369,21 @@ export class HttpTask {
       if (changed) {
         this.addLog('远端资源已变化，重新下载')
         this.resetForRestart()
-      } else {
-        // 从 DB 恢复分块
-        this.loadSegmentsFromDb()
+        return
+      }
+      // 从 DB 恢复分块
+      this.loadSegmentsFromDb()
+      // 上次没探到大小（例如源站 HEAD 不给 Content-Length），这次探到了：
+      // 补充总大小并给"未知大小"的单流段封口，避免续传后一直显示未知大小
+      if (p.size > 0 && this.record.totalSize < 0) {
+        this.record.totalSize = p.size
+        db.updateTaskFields(this.record.id, { totalSize: p.size })
+        for (const s of this.segs) {
+          if (s.end < 0) {
+            s.end = p.size - 1
+            db.updateSegment(this.record.id, s.idx, s.start, s.end, s.downloaded)
+          }
+        }
       }
     } catch {
       // 探测失败（如断网）→ 仍然尝试按本地进度续传
@@ -521,6 +564,17 @@ export class HttpTask {
           this.ctx.events.onDirty(this.record.id)
           return
         }
+        // 401/403/404 且用的是重定向后的地址：多半是签名过期，重新解析一次再重试
+        if (
+          e instanceof HttpStatusError &&
+          (e.status === 401 || e.status === 403 || e.status === 404) &&
+          this.record.finalUrl &&
+          this.record.finalUrl !== this.record.url &&
+          (await this.refreshFinalUrl())
+        ) {
+          this.addLog(`块 #${seg.idx} HTTP ${e.status}，下载地址已过期，重新解析后重试`)
+          continue
+        }
         const msg = e instanceof Error ? e.message : String(e)
         if (e instanceof RangeNotSupportedError) {
           this.addLog('服务器不支持 Range，退化为单流下载')
@@ -555,6 +609,36 @@ export class HttpTask {
       if (!this.running || this.abortAll) return
       await sleep(Math.min(step, ms - waited))
       waited += step
+    }
+  }
+
+  /**
+   * 重新解析最终下载地址。
+   * 重定向目标常是带签名的临时地址（OSS/CDN 的 auth_key、Expires），大文件下载途中会失效，
+   * 此时所有分块都会 403/404。用原始 URL 重新走一次探测即可拿到新地址。
+   * 做了最小间隔 + 次数上限，避免每次失败都去打源站。
+   * @returns 是否拿到了新的地址（调用方据此决定是否立即重试）
+   */
+  private async refreshFinalUrl(): Promise<boolean> {
+    const now = Date.now()
+    if (now - this.lastFinalUrlRefresh < FINAL_URL_REFRESH_INTERVAL_MS) return false
+    if (this.finalUrlRefreshCount >= FINAL_URL_REFRESH_MAX) return false
+    this.lastFinalUrlRefresh = now
+    this.finalUrlRefreshCount++
+    const st = this.ctx.getSettings()
+    try {
+      const p = await probeUrl(this.record.url, {
+        ua: this.record.ua || st.download.userAgent,
+        referer: this.record.referer, cookies: this.record.cookies,
+        proxy: st.proxy.mode === 'manual' ? st.proxy : null,
+        timeoutSec: Math.min(st.download.timeoutSec, 15)
+      })
+      if (!this.running || !p.finalUrl || p.finalUrl === this.record.finalUrl) return false
+      this.record.finalUrl = p.finalUrl
+      db.updateTaskFields(this.record.id, { finalUrl: p.finalUrl })
+      return true
+    } catch {
+      return false
     }
   }
 
@@ -598,11 +682,11 @@ export class HttpTask {
     }
     if (expectRange && r.status !== 206 && r.status !== 200) {
       r.res.destroy()
-      throw new Error(`HTTP ${r.status} ${r.status === 403 ? '(403 可能需要 Referer/Cookie)' : r.status === 429 ? '(429 请求过于频繁)' : ''}`)
+      throw new HttpStatusError(r.status, `HTTP ${r.status} ${r.status === 403 ? '(403 可能需要 Referer/Cookie)' : r.status === 429 ? '(429 请求过于频繁)' : ''}`)
     }
     if (!expectRange && r.status !== 200) {
       r.res.destroy()
-      throw new Error(`HTTP ${r.status}`)
+      throw new HttpStatusError(r.status, `HTTP ${r.status}`)
     }
     if (r.status === 200 && expectRange && offset === 0 && seg.end >= 0) {
       // 服务器对 0-x 的 Range 返回完整 200 → 不支持 Range
@@ -854,6 +938,14 @@ class RangeNotSupportedError extends Error {
   constructor() {
     super('服务器不支持 Range 分块')
     this.name = 'RangeNotSupportedError'
+  }
+}
+
+/** 分块请求返回非预期的 HTTP 状态码；保留 status 便于上层区分"签名过期"等可恢复错误 */
+class HttpStatusError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message)
+    this.name = 'HttpStatusError'
   }
 }
 

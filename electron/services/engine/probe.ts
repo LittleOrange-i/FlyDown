@@ -166,7 +166,31 @@ export interface ProbeResult {
   statusCode: number
 }
 
-/** 探测 URL 的资源信息（大小 / 是否支持 Range / 文件名） */
+/**
+ * 只取响应头，随后立刻中断连接（而不是 resume 把 body 读完）。
+ * 探测用 GET + Range: bytes=0-0 时，若服务器忽略 Range 会回 200 并把整个文件推过来，
+ * 原来的 resume() 会在后台把几 GB 的文件"偷偷"下完，直接抢占正式下载的带宽。
+ */
+function discardBody(res: http.IncomingMessage): void {
+  try {
+    res.on('error', () => { /* 主动中断导致的错误无需处理 */ })
+    res.destroy()
+  } catch { /* ignore */ }
+}
+
+/**
+ * 判断探测结果是否可用：只有拿到确定大小才算成功。
+ *
+ * 典型场景：modelscope/HuggingFace 这类"resovle/redirect 型"下载链接，
+ * 对 HEAD 直接返回 200（不重定向、不带 Content-Length / Accept-Ranges），
+ * 只有 GET 才会 302 到真正的 CDN 地址。若此时就采纳 HEAD 的结果，
+ * 任务会拿着"未重定向的源站地址 + 未知大小"去下载 → 单线程、拿不到大小、速度拉满也上不去。
+ */
+function isProbeUsable(p: ProbeResult): boolean {
+  return p.size > 0
+}
+
+/** 探测 URL 的资源信息（大小 / 是否支持 Range / 文件名 / 重定向后的最终地址） */
 export async function probeUrl(
   url: string,
   opts: { ua?: string; referer?: string; cookies?: string; proxy?: ProxyConfig | null; timeoutSec?: number }
@@ -178,22 +202,26 @@ export async function probeUrl(
   if (opts.referer) headers.referer = opts.referer
   if (opts.cookies) headers.cookie = opts.cookies
 
-  // 第一步：HEAD
+  // 第一步：HEAD。仅在结果可用时提前返回，否则必须继续用 GET 走完重定向
   try {
     const r = await httpRequest({ url, method: 'HEAD', headers, proxy: opts.proxy, timeoutSec: opts.timeoutSec })
+    discardBody(r.res)
     if (r.status >= 200 && r.status < 300) {
-      return fromHeaders(r, url, headers)
+      const p = fromHeaders(r, url, headers)
+      if (isProbeUsable(p)) return p
     }
   } catch { /* HEAD 失败不致命，继续 GET 探测 */ }
 
-  // 第二步：GET + Range: bytes=0-0
+  // 第二步：GET + Range: bytes=0-0。
+  // 这一跳是关键：手动跟随重定向后拿到真正的最终地址（finalUrl），
+  // 后续所有分块连接都直连该地址，不再每次请求都走一次源站跳转
   const r2 = await httpRequest({
     url, method: 'GET', headers: { ...headers, range: 'bytes=0-0' },
     proxy: opts.proxy, timeoutSec: opts.timeoutSec
   })
-  r2.res.resume() // 只取头，丢掉 body
   const out = fromHeaders(r2, url, headers)
   if (r2.status === 206) out.acceptRanges = true
+  discardBody(r2.res)
   return out
 }
 
@@ -210,7 +238,9 @@ function fromHeaders(r: HttpResponse, originalUrl: string, headers: Record<strin
     if (!Number.isNaN(cl) && cl > 0) size = cl
   }
   // HEAD 带 Range 头时的 content-length 是总大小；普通 GET+Range 0-0 时是 1，已被 content-range 覆盖
-  const acceptRanges = String(h['accept-ranges'] || '').toLowerCase().includes('bytes')
+  // 出现 content-range 本身就说明服务端支持 Range（即便没回 accept-ranges 头）
+  const acceptRanges =
+    String(h['accept-ranges'] || '').toLowerCase().includes('bytes') || !!cr
   return {
     finalUrl: r.finalUrl,
     filename: filenameFromDisposition(h['content-disposition'] as string | undefined),
