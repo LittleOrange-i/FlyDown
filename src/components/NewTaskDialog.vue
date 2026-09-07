@@ -8,6 +8,7 @@ import { useTasksStore } from '../stores/tasks'
 import { useSettingsStore } from '../stores/settings'
 import { api } from '../api'
 import { expandWildcardUrls } from '../utils/urls'
+import { useSliderWheel } from '../utils/sliderWheel'
 import { extCategory } from '../../electron/shared/constants'
 // 与主进程同一份文件名解析实现
 import { filenameFromUrl } from '../../electron/shared/filename'
@@ -75,6 +76,13 @@ async function pickDir() {
 }
 
 const canSubmit = computed(() => detectedUrls.value.length > 0 && !creating.value)
+
+// 连接数滑块：点击激活后支持鼠标滚轮调节
+const segWheel = useSliderWheel({
+  value: segments,
+  min: 1,
+  max: () => settings.settings?.download.maxSegments ?? 64
+})
 
 async function submit() {
   if (!canSubmit.value) return
@@ -158,7 +166,15 @@ const categoryHint = computed(() => {
       </div>
 
       <div class="row2">
-        <div class="field">
+        <div
+          class="field slider-field"
+          :class="{ 'slider-active': segWheel.active.value }"
+          :title="t('common.wheelHint')"
+          @pointerdown="segWheel.activate()"
+          @focusin="segWheel.activate()"
+          @focusout="segWheel.deactivate($event)"
+          @wheel="segWheel.onWheel($event)"
+        >
           <div class="label">{{ t('newTask.segments') }}: <b>{{ segments }}</b></div>
           <n-slider v-model:value="segments" :min="1" :max="settings.settings?.download.maxSegments ?? 64" :step="1" />
         </div>
@@ -211,6 +227,16 @@ const categoryHint = computed(() => {
 .dir-row {
   display: flex;
   gap: 8px;
+}
+/* 滑块被点击/聚焦（激活）后高亮，提示此时可用鼠标滚轮调值 */
+.slider-field {
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border-radius: 8px;
+  transition: box-shadow 0.15s ease;
+}
+.slider-active {
+  box-shadow: 0 0 0 2px rgba(79, 124, 255, 0.35);
 }
 .row2 {
   display: grid;

@@ -7,6 +7,7 @@ import {
   NSlider, NCheckboxGroup, NCheckbox, NTag, NRadioGroup, NRadio, useMessage
 } from 'naive-ui'
 import FdIcon from '../components/FdIcon.vue'
+import { useSliderWheel } from '../utils/sliderWheel'
 import { useSettingsStore } from '../stores/settings'
 import { useAppStore } from '../stores/app'
 import { api } from '../api'
@@ -42,6 +43,19 @@ function patch(p: DeepPartial<AppSettings>) {
 }
 
 /* ---------- 下载 ---------- */
+// 滑块的可写代理：拖动 / 滚轮都走同一条 patch 通道
+const maxConcurrent = computed({
+  get: () => s.value?.download.maxConcurrent ?? 3,
+  set: (v: number) => patch({ download: { maxConcurrent: v } })
+})
+const defaultSegments = computed({
+  get: () => s.value?.download.defaultSegments ?? 16,
+  set: (v: number) => patch({ download: { defaultSegments: v } })
+})
+// 点击激活滑块后可用鼠标滚轮调节
+const maxConcurrentWheel = useSliderWheel({ value: maxConcurrent, min: 1, max: () => 20 })
+const defaultSegmentsWheel = useSliderWheel({ value: defaultSegments, min: 1, max: () => 64 })
+
 const proxyModeOptions = computed(() => [
   { label: t('settings.download.proxyNone'), value: 'none' },
   { label: t('settings.download.proxyManual'), value: 'manual' }
@@ -188,13 +202,33 @@ async function importSettingsFile(e: Event) {
         <n-card size="small">
           <n-form label-placement="left" label-width="190">
             <n-form-item :label="t('settings.download.maxConcurrent')">
-              <n-slider :value="s.download.maxConcurrent" :min="1" :max="20" :step="1" style="width: 260px; margin-right: 14px"
-                @update:value="(v: number) => patch({ download: { maxConcurrent: v } })" />
+              <div
+                class="slider-field"
+                :class="{ 'slider-active': maxConcurrentWheel.active.value }"
+                :title="t('common.wheelHint')"
+                style="margin-right: 14px"
+                @pointerdown="maxConcurrentWheel.activate()"
+                @focusin="maxConcurrentWheel.activate()"
+                @focusout="maxConcurrentWheel.deactivate($event)"
+                @wheel="maxConcurrentWheel.onWheel($event)"
+              >
+                <n-slider v-model:value="maxConcurrent" :min="1" :max="20" :step="1" style="width: 260px" />
+              </div>
               <b>{{ s.download.maxConcurrent }}</b>
             </n-form-item>
             <n-form-item :label="t('settings.download.defaultSegments')">
-              <n-slider :value="s.download.defaultSegments" :min="1" :max="64" :step="1" style="width: 260px; margin-right: 14px"
-                @update:value="(v: number) => patch({ download: { defaultSegments: v } })" />
+              <div
+                class="slider-field"
+                :class="{ 'slider-active': defaultSegmentsWheel.active.value }"
+                :title="t('common.wheelHint')"
+                style="margin-right: 14px"
+                @pointerdown="defaultSegmentsWheel.activate()"
+                @focusin="defaultSegmentsWheel.activate()"
+                @focusout="defaultSegmentsWheel.deactivate($event)"
+                @wheel="defaultSegmentsWheel.onWheel($event)"
+              >
+                <n-slider v-model:value="defaultSegments" :min="1" :max="64" :step="1" style="width: 260px" />
+              </div>
               <b>{{ s.download.defaultSegments }}</b>
             </n-form-item>
             <n-form-item :label="t('settings.download.maxSegments')">
@@ -425,6 +459,16 @@ async function importSettingsFile(e: Event) {
 </template>
 
 <style scoped>
+/* 滑块被点击/聚焦（激活）后高亮，提示此时可用鼠标滚轮调值 */
+.slider-field {
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border-radius: 8px;
+  transition: box-shadow 0.15s ease;
+}
+.slider-active {
+  box-shadow: 0 0 0 2px rgba(79, 124, 255, 0.35);
+}
 .settings-view {
   flex: 1;
   overflow-y: auto;

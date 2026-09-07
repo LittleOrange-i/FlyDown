@@ -234,6 +234,7 @@ export default {
     licenseValue: 'MIT'
   },
   common: {
+    wheelHint: 'Click the slider to activate it, then use the mouse wheel to adjust',
     confirm: 'Confirm',
     cancel: 'Cancel',
     ok: 'OK',

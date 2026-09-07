@@ -234,6 +234,7 @@ export default {
     licenseValue: 'MIT'
   },
   common: {
+    wheelHint: '点击滑块激活后，可用鼠标滚轮调节数值',
     confirm: '确认',
     cancel: '取消',
     ok: '确定',
