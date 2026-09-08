@@ -71,7 +71,7 @@ export default {
     unknownSize: 'Unknown size',
     received: '{r} / {t}',
     limit: 'Limit',
-    estimating: 'Measuring'
+    estimating: 'Estimating'
   },
   detail: {
     title: 'Task Details',

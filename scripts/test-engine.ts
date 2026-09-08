@@ -21,12 +21,20 @@ const FILE_BUF = crypto.randomBytes(FILE_SIZE)
 
 let server
 let port = 0
+// /rot.bin 的 ETag 每次请求都不同（模拟 CDN/token 链接元数据不稳定的真实情况），
+// 用于回归验证：暂停→恢复绝不能因为"元数据看起来变了"就清空进度重新下载
+let rotCounter = 0
 
 function startServer() {
   server = http.createServer((req, res) => {
     const range = req.headers.range
     res.setHeader('Content-Disposition', 'attachment; filename="testfile.bin"')
     res.setHeader('Accept-Ranges', 'bytes')
+    if (req.url === '/rot.bin') {
+      rotCounter++
+      res.setHeader('ETag', `"rot-${rotCounter}"`)
+      res.setHeader('Last-Modified', new Date(Date.now()).toUTCString())
+    }
     if (range) {
       const m = /bytes=(\d*)-(\d*)/.exec(range)
       let start = m[1] ? parseInt(m[1], 10) : 0
@@ -161,6 +169,29 @@ async function main() {
   if (ids4.length !== 5) throw new Error(`wildcard expand expected 5, got ${ids4.length}`)
   for (const id of ids4) await mgr.delete(id, true)
   console.log('  PASS ✓')
+
+  /* ---- 测试 5: 回归——暂停→恢复绝不允许因为远端元数据"变了"而清空进度重下 ---- */
+  console.log('\n== Test 5: pause & resume with unstable ETag ==')
+  const { ids: ids5 } = await mgr.createTasks({
+    url: `http://127.0.0.1:${port}/rot.bin`,
+    filename: 'rot.bin',
+    segments: 4,
+    speedLimitKB: 2048
+  })
+  const id5 = ids5[0]
+  await waitStatus(mgr, id5, 'downloading')
+  await new Promise((r) => setTimeout(r, 700))
+  await mgr.pause(id5)
+  const atPause = mgr.getTask(id5)?.received ?? 0
+  console.log(`  paused at ${atPause} bytes (server ETag keeps changing per request)`)
+  if (atPause <= 0) throw new Error('paused too early, no progress')
+  await new Promise((r) => setTimeout(r, 200))
+  await mgr.resume(id5)
+  const done5 = await waitStatus(mgr, id5, 'completed')
+  const out5 = path.join(done5.savePath, done5.filename)
+  if (fs.statSync(out5).size !== FILE_SIZE) throw new Error('rot resume size mismatch')
+  if (sha1(out5) !== crypto.createHash('sha1').update(FILE_BUF).digest('hex')) throw new Error('rot resume INTEGRITY MISMATCH')
+  console.log('  resumed from partial data → completed without re-download, PASS ✓')
 
   mgr.destroy()
   db.closeDb()

@@ -87,6 +87,9 @@ export class HttpTask {
   /** 上次重新解析最终地址的时间戳 / 次数（见 FINAL_URL_REFRESH_*） */
   private lastFinalUrlRefresh = 0
   private finalUrlRefreshCount = 0
+  /** 资源探测(HEAD/GET)的中止控制器：暂停/取消时立即中断进行中的探测，
+   *  避免"点了暂停/继续却没反应，一直卡在连接中/预估中" */
+  private probeAc: AbortController | null = null
   /** 任务已从管理器删除：finalize 看到该标记就不再改名落盘，避免与删除文件竞态 */
   abandoned = false
 
@@ -176,10 +179,10 @@ export class HttpTask {
 
   private eta(): number {
     const sp = this.meter.value
-    // 刚起步时速度采样不足（约 3 秒预热期），瞬时速度波动极大，
-    // 按 (剩余字节 / 瞬时速度) 估算会得出几万小时的离谱值，此时先报"未知"，
-    // 等速度稳定后再给出真实预估
-    if (sp <= 0 || this.meter.samples < 3 || this.record.totalSize < 0) return -1
+    // 剩余时间只在速度已"真实"时计算（预热期一律返回 -1）：
+    // 刚起步头几秒只有零星字节，按 (剩余字节 / 瞬时速度) 估算会得到几万小时这种
+    // 离谱结果，且对用户毫无参考价值。UI 会在该阶段显示"预估中"。
+    if (sp <= 0 || this.record.totalSize < 0 || !this.meter.usable()) return -1
     return Math.max(0, Math.round((this.record.totalSize - this.record.received) / sp))
   }
 
@@ -222,6 +225,7 @@ export class HttpTask {
     this.lastFinalUrlRefresh = 0
     this.finalUrlRefreshCount = 0
     this.meter = new Speedometer()
+    this.probeAc = new AbortController()
     try {
       await this.prepare()
       if (!this.running) return // prepare 期间被暂停
@@ -235,16 +239,27 @@ export class HttpTask {
     }
   }
 
-  /** 探测 + 分段（新任务）或校验资源一致性（续传） */
+  /** 探测 + 分段（新任务）或校验资源一致性（续传）。
+   *
+   *  只分三种情况：
+   *  1. 全新任务（内存与 DB 都没有分块）→ 完整探测并初始化分块；
+   *  2. 应用重启后从 DB 恢复（内存为空、DB 有分块）→ 探测校验远端是否变化/刷新签名地址；
+   *  3. 同一会话内暂停/失败后恢复（内存已有分块）→ 不再重新探测，直接用内存分块续传。
+   *
+   *  第 3 种情况曾经也走 revalidate：每次恢复都重新 HEAD/GET 一次远端，只要元数据
+   *  （ETag/Last-Modified/大小，常见于带 token/CDN 的链接）和暂停前"看起来不同"，
+   *  就被误判成"远端资源已变化"→ 清空全部进度重新下载，表现为
+   *  "恢复后又连接中/预估中，然后从 0 开始"。同会话内暂停不可能改内容，应直接续传；
+   *  若暂停期间链接已过期，各分块请求会收到 401/403 再走 refreshFinalUrl 换新地址。
+   */
   private async prepare(): Promise<void> {
     const st = this.ctx.getSettings()
     const fresh = this.segs.length === 0 && db.getSegments(this.record.id).length === 0
-    await this.setStatusInternal(fresh ? 'probing' : this.record.status === 'waiting' ? 'probing' : this.record.status)
-
     if (fresh) {
+      await this.setStatusInternal('probing')
       await this.probeAndInit(st)
-    } else {
-      // 续传：校验远端资源是否变化
+    } else if (this.segs.length === 0) {
+      await this.setStatusInternal('probing')
       await this.revalidate(st)
     }
   }
@@ -256,13 +271,21 @@ export class HttpTask {
   private async probeAndInit(st: import('../../shared/types').AppSettings) {
     this.addLog(`探测资源: ${this.record.url}`)
     const proxy = st.proxy.mode === 'manual' ? st.proxy : null
-    const p = await probeUrl(this.record.url, {
-      ua: this.record.ua || st.download.userAgent,
-      referer: this.record.referer,
-      cookies: this.record.cookies,
-      proxy,
-      timeoutSec: st.download.timeoutSec
-    })
+    let p: import('./probe').ProbeResult
+    try {
+      p = await probeUrl(this.record.url, {
+        ua: this.record.ua || st.download.userAgent,
+        referer: this.record.referer,
+        cookies: this.record.cookies,
+        proxy,
+        timeoutSec: st.download.timeoutSec,
+        signal: this.probeAc?.signal
+      })
+    } catch (e) {
+      // 暂停/取消会中断探测（避免空等超时），中断不算启动失败
+      if (!this.running || this.abortAll || (e instanceof Error && e.name === 'AbortError')) return
+      throw e
+    }
     if (!this.running) return
     // 探测会手动跟随重定向：真正的数据地址（多为 CDN / 对象存储）与原始链接往往不同主机，
     // 后续所有分块都直连 finalUrl，少一次跳转 = 少一次握手，多线程才能跑满
@@ -354,7 +377,8 @@ export class HttpTask {
       const p = await probeUrl(this.record.url, {
         ua: this.record.ua || st.download.userAgent,
         referer: this.record.referer, cookies: this.record.cookies,
-        proxy, timeoutSec: Math.min(st.download.timeoutSec, 15)
+        proxy, timeoutSec: Math.min(st.download.timeoutSec, 15),
+        signal: this.probeAc?.signal
       })
       if (!this.running) return
       // 最终地址可能带有效期，续传时无条件换成最新解析结果
@@ -416,6 +440,7 @@ export class HttpTask {
   }
 
   private async openFileAndSpawn() {
+    if (!this.running) return
     fs.mkdirSync(this.record.savePath, { recursive: true })
     const partPath = this.partPath()
     // 先判断 .part 是否存在，再决定怎么打开：
@@ -439,7 +464,19 @@ export class HttpTask {
       else fs.ftruncateSync(this.fd, 0)
     }
 
+    // 打开文件期间可能已被暂停（如恢复启动的瞬间点了暂停）：
+    // 不再强行置为 downloading / 拉起连接，避免把刚设置的 paused 状态覆盖掉
+    if (!this.running) {
+      this.closeFd()
+      return
+    }
     await this.setStatus('downloading')
+    if (!this.running) {
+      // setStatus 的 await 间隙被暂停 → 关闭句柄并回到暂停态，不启动连接
+      this.closeFd()
+      await this.setStatus('paused')
+      return
+    }
     this.spawnWorkers()
   }
 
@@ -631,7 +668,8 @@ export class HttpTask {
         ua: this.record.ua || st.download.userAgent,
         referer: this.record.referer, cookies: this.record.cookies,
         proxy: st.proxy.mode === 'manual' ? st.proxy : null,
-        timeoutSec: Math.min(st.download.timeoutSec, 15)
+        timeoutSec: Math.min(st.download.timeoutSec, 15),
+        signal: this.probeAc?.signal
       })
       if (!this.running || !p.finalUrl || p.finalUrl === this.record.finalUrl) return false
       this.record.finalUrl = p.finalUrl
@@ -898,10 +936,20 @@ export class HttpTask {
     }
   }
 
+  /** 中断进行中的资源探测：pause/cancel 会 abort，探测立刻返回而不是干等超时 */
+  private abortProbes() {
+    this.probeAc?.abort()
+    this.probeAc = null
+  }
+
   async pause(): Promise<void> {
     if (!this.running) return
+    // 收尾(重命名)阶段点暂停 → 让它按"已完成"收尾，避免收尾一半被压回暂停态，
+    // 之后恢复时 .part 已不存在却带着完整进度，被迫清空进度从 0 重下
+    if (this.finalizing) return
     this.running = false
     this.abortAll = true
+    this.abortProbes()
     await this.drainWorkers()
     this.persistAllSegments()
     this.closeFd()
@@ -911,6 +959,7 @@ export class HttpTask {
   async cancel(): Promise<void> {
     this.running = false
     this.abortAll = true
+    this.abortProbes()
     await this.drainWorkers()
     this.closeFd()
     // 后台异步删除：大文件 rm 放后台避免阻塞调用方（IPC），失败会记日志而不是静默吞掉

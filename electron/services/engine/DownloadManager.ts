@@ -270,6 +270,9 @@ export class DownloadManager {
     if (!t) return false
     if (!['downloading', 'probing', 'waiting'].includes(t.record.status)) return false
     if (t.record.status === 'waiting') {
+      // 刚点击"继续"正处于启动(探测/准备)中时，引擎可能已 running 但记录仍是 waiting：
+      // 必须真正调用任务暂停（中断探测、恢复等待状态），否则状态会被后续启动流程覆盖成 downloading
+      if (t.isRunning()) await t.pause()
       t.record.status = 'paused'
       db.updateTaskFields(id, { status: 'paused' })
       this.events?.onStatus({ ...t.record })

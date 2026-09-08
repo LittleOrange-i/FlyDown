@@ -193,7 +193,7 @@ function isProbeUsable(p: ProbeResult): boolean {
 /** 探测 URL 的资源信息（大小 / 是否支持 Range / 文件名 / 重定向后的最终地址） */
 export async function probeUrl(
   url: string,
-  opts: { ua?: string; referer?: string; cookies?: string; proxy?: ProxyConfig | null; timeoutSec?: number }
+  opts: { ua?: string; referer?: string; cookies?: string; proxy?: ProxyConfig | null; timeoutSec?: number; signal?: AbortSignal }
 ): Promise<ProbeResult> {
   const headers: Record<string, string> = {
     'user-agent': opts.ua || 'Mozilla/5.0 FlyDown',
@@ -204,7 +204,7 @@ export async function probeUrl(
 
   // 第一步：HEAD。仅在结果可用时提前返回，否则必须继续用 GET 走完重定向
   try {
-    const r = await httpRequest({ url, method: 'HEAD', headers, proxy: opts.proxy, timeoutSec: opts.timeoutSec })
+    const r = await httpRequest({ url, method: 'HEAD', headers, proxy: opts.proxy, timeoutSec: opts.timeoutSec, signal: opts.signal })
     discardBody(r.res)
     if (r.status >= 200 && r.status < 300) {
       const p = fromHeaders(r, url, headers)
@@ -217,7 +217,7 @@ export async function probeUrl(
   // 后续所有分块连接都直连该地址，不再每次请求都走一次源站跳转
   const r2 = await httpRequest({
     url, method: 'GET', headers: { ...headers, range: 'bytes=0-0' },
-    proxy: opts.proxy, timeoutSec: opts.timeoutSec
+    proxy: opts.proxy, timeoutSec: opts.timeoutSec, signal: opts.signal
   })
   const out = fromHeaders(r2, url, headers)
   if (r2.status === 206) out.acceptRanges = true

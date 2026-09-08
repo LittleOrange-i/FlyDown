@@ -84,8 +84,10 @@ export class FtpTask {
 
   snapshot(): TaskProgress {
     const sp = this.meter.value
-    // 速度采样不足（约 3 秒预热期）时先报"未知"，避免刚起步算出离谱的剩余时间
-    const eta = sp > 0 && this.meter.samples >= 3 && this.record.totalSize >= 0 ? Math.round((this.record.totalSize - this.record.received) / sp) : -1
+    // 预热期速度不真实时先报"未知"（UI 显示"预估中"），
+    // 避免刚起步按瞬时小速度估算出几万小时的离谱剩余时间
+    const eta = sp > 0 && this.record.totalSize >= 0 && this.meter.usable()
+      ? Math.round((this.record.totalSize - this.record.received) / sp) : -1
     return {
       id: this.record.id, received: this.record.received, totalSize: this.record.totalSize,
       speed: this.getSpeed(), eta, status: this.record.status, segments: this.segSnaps()

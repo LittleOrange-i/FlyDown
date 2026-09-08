@@ -49,11 +49,12 @@ const showSpeed = computed(
   () => ['downloading', 'probing'].includes(props.task.status) && props.task._speed > 0
 )
 
-// 剩余时间：刚起步还没有真实速度时显示"测速中"，
-// 避免按瞬时小速度估算出几万小时的离谱预估让用户误以为程序出错
+// 剩余时间：刚起步速度还不真实（预热期）时一律显示"预估中"，
+// 避免按瞬时小速度估算出几万小时的离谱预估让用户误以为程序出错；
+// 速度稳定前引擎会返回 _eta = -1（未知）
 const etaText = computed(() => {
   if (props.task.status !== 'downloading') return '-'
-  if (props.task._speed <= 0) return t('task.estimating')
+  if (props.task._speed <= 0 || props.task._eta < 0) return t('task.estimating')
   return formatEta(props.task._eta)
 })
 
