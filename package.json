@@ -1,6 +1,6 @@
 {
   "name": "flydown",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "FlyDown - 多线程下载器（IDM-like multi-threaded download manager built on Electron）",
   "main": "./out/main/index.js",
   "author": "FlyDown Team",
