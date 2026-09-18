@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 左侧分类导航栏 */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import FdIcon from './FdIcon.vue'
@@ -33,8 +33,11 @@ const ICONS = {
   archive: 'M4 4h16v5H4V4z|m5 9v11h14V9|M10 13h4',
   program: 'M12 2l8 4.5v9L12 20l-8-4.5v-9L12 2z|m12 7v10|m7.7 9.5 8.6 5|m16.3 9.5-8.6 5',
   media: 'M15 10l5-3v10l-5-3|m15 10H4a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-7z',
+  capture: 'M6.3 10a5.7 5.7 0 1 1 11.4 0|m6.3 10h11.4|M6.3 10a5.7 5.7 0 0 0 11.4 0|M12 4.3v11.4|M8 20h8|m12 15.7V20',
+  models: 'M4 17l5.2-9 3.3 5.6L14.7 11l5.3 6H4z|m9.2 6.8a1.3 1.3 0 1 0 0-.01',
   settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|m19.4 12a7.4 7.4 0 0 0-.1-1.2l2-1.5-2-3.5-2.4 1a7.5 7.5 0 0 0-2-1.2L14.5 3h-5L9 5.6a7.5 7.5 0 0 0-2 1.2l-2.4-1-2 3.5 2 1.5a7.4 7.4 0 0 0 0 2.4l-2 1.5 2 3.5 2.4-1a7.5 7.5 0 0 0 2 1.2L9.5 21h5l.4-2.6a7.5 7.5 0 0 0 2-1.2l2.4 1 2-3.5-2-1.5c.07-.4.1-.8.1-1.2z',
-  about: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|m12 8v.01|M12 11v6'
+  about: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|m12 8v.01|M12 11v6',
+  chevron: 'M8 10l4 4 4-4'
 }
 
 const statusNav = computed<NavItem[]>(() => [
@@ -55,6 +58,12 @@ const categoryNav = computed<NavItem[]>(() => {
   }))
 })
 
+/* 站点抓取分组：父项可展开，子项为各站点抓取功能（魔搭社区等） */
+const captureExpanded = ref(true)
+const captureChildren = computed<NavItem[]>(() => [
+  { key: 'models', label: t('nav.models'), d: ICONS.models, to: '/models' }
+])
+
 const mainNav = computed<NavItem[]>(() => [
   { key: 'media', label: t('nav.media'), d: ICONS.media, to: '/media' },
   { key: 'settings', label: t('nav.settings'), d: ICONS.settings, to: '/settings' },
@@ -73,6 +82,12 @@ function clickCategory(item: NavItem) {
   tasks.filter.status = 'all'
 }
 
+function clickCaptureParent() {
+  captureExpanded.value = !captureExpanded.value
+  // 收起分组时若正停在子页面则回到首页，避免出现"入口不可见但页面停留"的状态
+  if (!captureExpanded.value && isCaptureParentActive()) router.push('/')
+}
+
 function clickMain(item: NavItem) {
   if (item.to) router.push(item.to)
 }
@@ -88,6 +103,10 @@ function isActive(item: NavItem): boolean {
     }
   }
   return false
+}
+
+function isCaptureParentActive(): boolean {
+  return captureChildren.value.some((c) => c.to && route.path === c.to)
 }
 </script>
 
@@ -125,6 +144,25 @@ function isActive(item: NavItem): boolean {
     <div class="side-spacer"></div>
 
     <div class="side-group">
+      <!-- 站点抓取：可展开分组 -->
+      <button class="side-item" :class="{ active: isCaptureParentActive() }" @click="clickCaptureParent">
+        <FdIcon :d="ICONS.capture" />
+        <span class="side-label">{{ $t('nav.captureGroup') }}</span>
+        <FdIcon class="side-chevron" :class="{ open: captureExpanded }" :d="ICONS.chevron" />
+      </button>
+      <template v-if="captureExpanded">
+        <button
+          v-for="item in captureChildren"
+          :key="item.key"
+          class="side-item side-child"
+          :class="{ active: isActive(item) }"
+          @click="clickMain(item)"
+        >
+          <FdIcon :d="item.d" />
+          <span class="side-label">{{ item.label }}</span>
+        </button>
+      </template>
+
       <button
         v-for="item in mainNav"
         :key="item.key"
@@ -188,6 +226,29 @@ function isActive(item: NavItem): boolean {
   background: var(--fd-active);
   color: var(--fd-primary);
   font-weight: 600;
+}
+/* 站点抓取子项：缩进 + 左侧竖线提示层级 */
+.side-child {
+  padding-left: 26px;
+  position: relative;
+}
+.side-child::before {
+  content: '';
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.5;
+}
+.side-chevron {
+  transition: transform 0.18s ease;
+}
+.side-chevron.open {
+  transform: rotate(180deg);
 }
 .side-label {
   flex: 1;

@@ -16,6 +16,7 @@ import { restartWsServer, captureStatus } from './wsServer'
 import { rebuildMenu } from './tray'
 import { systemShutdown, systemSleep } from './powerActions'
 import { extensionDir } from './paths'
+import { searchModels as msSearch, getRepoFiles as msGetRepoFiles, downloadFiles as msDownloadFiles, fetchFacets as msFetchFacets, fetchOrgs as msFetchOrgs } from './modelscope'
 import { APP_VERSION } from '../shared/constants'
 import { createLogger } from './logger'
 
@@ -195,6 +196,23 @@ export function registerIpc(deps: IpcDeps) {
 
   /* ---- capture ---- */
   handle('capture:status', () => captureStatus())
+
+  /* ---- modelscope（魔搭社区） ---- */
+  handle('ms:search', (p) => msSearch(p))
+  handle('ms:files', (p) => msGetRepoFiles(p.namespace, p.name))
+  handle('ms:facets', () => msFetchFacets())
+  handle('ms:orgs', (p) => msFetchOrgs(p))
+  handle('ms:download', async (p) => {
+    const r = await msDownloadFiles(p, (opts) =>
+      deps.manager.createTasks({
+        url: opts.url,
+        filename: opts.filename,
+        saveDir: opts.saveDir,
+        referer: `https://www.modelscope.cn/models/${p.namespace}/${p.name}`
+      })
+    )
+    return { ids: r.ids, skipped: r.skipped }
+  })
 
   // powerMonitor: 唤醒后重试网络类失败任务（轻量策略：仅记录）
   powerMonitor.on('resume', () => {

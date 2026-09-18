@@ -16,6 +16,7 @@ import { startWsServer } from './services/wsServer'
 import { notify } from './services/notifications'
 import { systemShutdown, systemSleep } from './services/powerActions'
 import { iconPath, isMac } from './services/paths'
+import { warmupSearch } from './services/modelscope'
 import type { MediaItem } from './shared/types'
 import { APP_NAME } from './shared/constants'
 
@@ -146,6 +147,9 @@ function bootstrap() {
 
     // 应用启动时同步开机自启设置
     app.setLoginItemSettings({ openAtLogin: getSettings().system.autoStart })
+
+    // 预热魔搭搜索缓存：魔搭接口首次请求需 ~6s（冷启动），后台提前发一次
+    setTimeout(() => { void warmupSearch() }, 8000)
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createMainWindow()

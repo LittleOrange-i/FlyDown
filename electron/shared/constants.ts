@@ -69,6 +69,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     language: 'zh-CN',
     clipboardMonitor: true
   },
+  modelscope: { saveDir: '', token: '' },
   advanced: { logLevel: 'info' }
 }
 
@@ -104,7 +105,8 @@ export const INVOKE_CHANNELS = [
   'shell:openPath', 'shell:showItemInFolder', 'shell:openExternal',
   'app:info', 'app:quit', 'app:window', 'app:powerAction',
   'media:list', 'media:clear', 'media:download',
-  'capture:status'
+  'capture:status',
+  'ms:search', 'ms:files', 'ms:download', 'ms:facets', 'ms:orgs'
 ] as const
 
 /** 主进程允许推送的事件通道（preload 白名单） */
