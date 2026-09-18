@@ -112,7 +112,8 @@ const events = {
   onRemoved: () => {},
   onLog: (_id: string, line: string) => console.log(`  [log] ${line}`),
   onSpeed: () => {},
-  onQueueEmpty: () => {}
+  onQueueEmpty: () => {},
+  onGroupCompleted: () => {}
 }
 
 function dumpState(mgr: DownloadManager | null, tag: string) {

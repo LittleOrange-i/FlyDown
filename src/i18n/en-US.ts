@@ -75,6 +75,19 @@ export default {
     limit: 'Limit',
     estimating: 'Estimating'
   },
+  group: {
+    files: 'files',
+    done: 'done',
+    failed: 'failed',
+    downloading: '{n} downloading',
+    partial: '{done} done / {fail} failed',
+    expand: 'Expand file list',
+    collapse: 'Collapse file list',
+    deleteConfirm: 'Delete this group and all its sub-tasks?',
+    copyUrls: 'Copy all links',
+    copied: 'All links copied',
+    copyFailed: 'Copy failed, please check browser/system permissions'
+  },
   detail: {
     title: 'Task Details',
     segments: 'Connections & Segments',

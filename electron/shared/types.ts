@@ -45,6 +45,10 @@ export interface TaskRecord {
   completedAt: number
   /** 用户手动指定过文件名（探测结果不覆盖） */
   userNamed?: boolean
+  /** 分组 ID：站点抓取（如魔搭社区）批量下载的多个子文件共享同一 groupId，用于聚合展示与整体通知 */
+  groupId?: string
+  /** 分组展示名（如模型仓库路径 namespace/name） */
+  groupName?: string
 }
 
 /** 分块快照（用于进度推送与详情可视化） */
@@ -421,6 +425,10 @@ export interface CreateTaskOptions {
   referer?: string
   cookies?: string
   ua?: string
+  /** 分组 ID：站点抓取批量下载时传入，使多个子任务聚合为一组 */
+  groupId?: string
+  /** 分组展示名（如模型仓库路径） */
+  groupName?: string
 }
 
 export type DeepPartial<T> = {

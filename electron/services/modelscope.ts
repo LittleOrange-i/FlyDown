@@ -7,7 +7,7 @@ import type {
   MsDownloadRequest, MsFacetTag, MsFacets, MsFileNode, MsModelSummary, MsOrgsResult, MsRepoInfo, MsSearchResult, MsSortKey
 } from '../shared/types'
 import { DEFAULT_UA } from '../shared/constants'
-import { sanitizeFilename, join as joinPath } from './util'
+import { sanitizeFilename, join as joinPath, randomId } from './util'
 import { getSettings } from './settings'
 import { createLogger } from './logger'
 
@@ -317,12 +317,17 @@ export async function getRepoFiles(namespace: string, name: string): Promise<MsR
  */
 export async function downloadFiles(
   req: MsDownloadRequest,
-  createTask: (opts: { url: string; filename: string; saveDir: string }) => Promise<{ ids: string[]; skipped: string[] }>
+  createTask: (opts: {
+    url: string; filename: string; saveDir: string; groupId: string; groupName: string
+  }) => Promise<{ ids: string[]; skipped: string[] }>
 ): Promise<{ ids: string[]; skipped: string[]; failed: string[] }> {
   const ids: string[] = []
   const skipped: string[] = []
   const failed: string[] = []
   const modelDir = sanitizeFilename(`${req.namespace}_${req.name}`)
+  // 整批下载共享同一 groupId，渲染端据此聚合成"整体文件结构"，通知也只在整组完成时触发一次
+  const groupId = randomId()
+  const groupName = `${req.namespace}/${req.name}`
   // 校验路径：禁止绝对路径与目录穿越
   const safePaths = req.paths.filter((p) => {
     const ok = !!p && !p.startsWith('/') && !p.includes('\\') && !p.split('/').includes('..')
@@ -338,7 +343,9 @@ export async function downloadFiles(
       const r = await createTask({
         url: resolveUrl(req.namespace, req.name, path),
         filename,
-        saveDir
+        saveDir,
+        groupId,
+        groupName
       })
       ids.push(...r.ids)
       skipped.push(...r.skipped)

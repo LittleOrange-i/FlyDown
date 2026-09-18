@@ -25,6 +25,12 @@ export interface ManagerEvents extends EngineEvents {
   onProgressBatch(batch: TaskProgress[]): void
   onRemoved(ids: string[]): void
   onQueueEmpty(): void
+  /** 一组（站点抓取批量下载）全部进入终态时回调一次，用于整体通知而非每个子文件各通知一次 */
+  onGroupCompleted(
+    groupId: string,
+    groupName: string,
+    summary: { completed: number; failed: number; total: number }
+  ): void
 }
 
 export class DownloadManager {
@@ -35,12 +41,22 @@ export class DownloadManager {
   private timer: NodeJS.Timeout | null = null
   private events: ManagerEvents | null = null
   private afterDoneLatch = false
+  /** groupId -> 该组包含的任务 id 集合（仅站点抓取批量下载会填充） */
+  private groupIds = new Map<string, Set<string>>()
+  /** 已发送过整体完成通知的组，避免重复通知 */
+  private notifiedGroups = new Set<string>()
 
   init(events: ManagerEvents) {
     this.events = events
     db.resetDownloadingToPaused()
     for (const rec of db.getTasks()) {
       this.tasks.set(rec.id, this.createEngineTask(rec))
+      // 重建分组索引：应用重启后恢复的站点抓取批量任务，后续整组完成时仍需整体通知一次
+      if (rec.groupId) {
+        let set = this.groupIds.get(rec.groupId)
+        if (!set) { set = new Set(); this.groupIds.set(rec.groupId, set) }
+        set.add(rec.id)
+      }
     }
     // 应用全局限速
     this.applyGlobalLimit()
@@ -105,6 +121,37 @@ export class DownloadManager {
     this.afterDoneLatch = false
   }
 
+  /**
+   * 站点抓取批量下载（共享 groupId）整体完成检测：
+   * 仅当组内所有任务都进入终态（completed/failed/canceled）时才回调一次 onGroupCompleted，
+   * 避免每个子文件各弹一次"下载完成"造成信息冲击。
+   */
+  private maybeGroupCompleted(rec: TaskRecord) {
+    if (!rec.groupId || !this.groupIds.has(rec.groupId)) return
+    if (!['completed', 'failed', 'canceled'].includes(rec.status)) return
+    const ids = this.groupIds.get(rec.groupId)!
+    const allTerminal = [...ids].every((id) => {
+      const t = this.tasks.get(id)
+      return t && ['completed', 'failed', 'canceled'].includes(t.record.status)
+    })
+    if (!allTerminal) return
+    if (this.notifiedGroups.has(rec.groupId)) return
+    this.notifiedGroups.add(rec.groupId)
+    let completed = 0
+    let failed = 0
+    for (const id of ids) {
+      const t = this.tasks.get(id)
+      if (!t) continue
+      if (t.record.status === 'completed') completed++
+      else if (t.record.status === 'failed') failed++
+    }
+    this.events?.onGroupCompleted(rec.groupId, rec.groupName ?? '', {
+      completed,
+      failed,
+      total: ids.size
+    })
+  }
+
   private applyGlobalLimit() {
     const kb = getSettings().download.globalLimitKB
     this.globalBucket.setRate(kb > 0 ? kb * 1024 : Infinity)
@@ -147,6 +194,8 @@ export class DownloadManager {
         if (rec.status === 'completed' || rec.status === 'failed') {
           self.schedule()
         }
+        // 站点抓取批量下载：检测整组是否全部进入终态，仅整体通知一次
+        self.maybeGroupCompleted(rec)
       },
       onDirty(id: string) {
         self.dirty.add(id)
@@ -211,12 +260,19 @@ export class DownloadManager {
         error: '',
         createdAt: Date.now(),
         completedAt: 0,
-        userNamed: isUserNamed
+        userNamed: isUserNamed,
+        groupId: opts.groupId,
+        groupName: opts.groupName
       }
       db.insertTask(rec)
       const t = this.createEngineTask(rec)
       this.tasks.set(rec.id, t)
       ids.push(rec.id)
+      if (rec.groupId) {
+        let set = this.groupIds.get(rec.groupId)
+        if (!set) { set = new Set(); this.groupIds.set(rec.groupId, set) }
+        set.add(rec.id)
+      }
       this.events?.onStatus({ ...rec })
     }
     this.schedule()
@@ -312,6 +368,14 @@ export class DownloadManager {
     this.dirty.delete(id)
     db.deleteTaskRow(id)
     this.events?.onRemoved([id])
+    // 同步清理分组索引（组空了就移除，避免悬挂引用）
+    if (t.record.groupId) {
+      const set = this.groupIds.get(t.record.groupId)
+      if (set) {
+        set.delete(id)
+        if (!set.size) this.groupIds.delete(t.record.groupId)
+      }
+    }
     // 标记任务已废弃：正在进行的 finalize 收尾看到该标记会放弃改名，直接清理 .part，
     // 避免与后台删除文件产生竞态留下孤儿文件
     ;(t as { abandoned?: boolean }).abandoned = true

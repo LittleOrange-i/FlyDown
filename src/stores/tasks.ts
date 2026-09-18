@@ -9,6 +9,22 @@ export interface TaskRow extends TaskRecord {
   _eta: number
 }
 
+/** 站点抓取批量下载聚合后的"整体文件结构"分组节点（渲染用） */
+export interface TaskGroupView {
+  kind: 'group'
+  groupId: string
+  groupName: string
+  children: TaskRow[]
+  /** 已知总大小（字节，未知计 0） */
+  total: number
+  received: number
+  completed: number
+  failed: number
+  active: number       // 下载中/排队中数量
+  pct: number          // 0-100
+  maxCreated: number   // 用于排序（取组内最新任务的创建时间）
+}
+
 export type StatusFilter = 'all' | 'active' | TaskStatus
 
 export interface TasksFilter {
@@ -47,6 +63,56 @@ export const useTasksStore = defineStore('tasks', {
           return true
         })
         .sort((a, b) => b.createdAt - a.createdAt)
+    },
+    /**
+     * 列表的"整体文件结构"视图：站点抓取（魔搭社区）批量下载的多个子文件按 groupId 聚合为一个分组节点，
+     * 其余普通任务保持独立。分组节点内再展开显示每个子文件，避免几十个文件平铺造成信息杂乱。
+     */
+    grouped(state): Array<TaskRow | TaskGroupView> {
+      const groups = new Map<string, TaskRow[]>()
+      const singles: TaskRow[] = []
+      for (const t of this.filtered) {
+        if (t.groupId) {
+          const arr = groups.get(t.groupId)
+          if (arr) arr.push(t)
+          else groups.set(t.groupId, [t])
+        } else {
+          singles.push(t)
+        }
+      }
+      const out: Array<TaskRow | TaskGroupView> = [...singles]
+      for (const [gid, children] of groups) {
+        // 只有单个文件的分组没必要套一层文件夹，直接按普通行展示
+        if (children.length === 1) {
+          out.push(children[0])
+          continue
+        }
+        const total = children.reduce((s, c) => s + (c.totalSize > 0 ? c.totalSize : 0), 0)
+        const received = children.reduce((s, c) => s + c.received, 0)
+        const completed = children.filter((c) => c.status === 'completed').length
+        const failed = children.filter((c) => c.status === 'failed').length
+        const active = children.filter((c) => ['downloading', 'probing', 'waiting'].includes(c.status)).length
+        const pct = total > 0 ? (received / total) * 100 : children.length ? (completed / children.length) * 100 : 0
+        out.push({
+          kind: 'group',
+          groupId: gid,
+          groupName: children[0].groupName || children[0].filename,
+          children,
+          total,
+          received,
+          completed,
+          failed,
+          active,
+          pct,
+          maxCreated: Math.max(...children.map((c) => c.createdAt))
+        })
+      }
+      out.sort((a, b) => {
+        const ta = a.kind === 'group' ? a.maxCreated : a.createdAt
+        const tb = b.kind === 'group' ? b.maxCreated : b.createdAt
+        return tb - ta
+      })
+      return out
     },
     counts(state) {
       const c = {
@@ -195,6 +261,42 @@ export const useTasksStore = defineStore('tasks', {
     toggleSelect(id: string) {
       if (this.selectedIds.has(id)) this.selectedIds.delete(id)
       else this.selectedIds.add(id)
+    },
+    /** 取某分组下所有任务 id（按当前全量记录，不受过滤影响） */
+    groupChildIds(groupId: string): string[] {
+      return this.records.filter((t) => t.groupId === groupId).map((t) => t.id)
+    },
+    /** 整组全选/取消全选 */
+    toggleSelectGroup(groupId: string) {
+      const ids = this.groupChildIds(groupId)
+      const allSelected = ids.length > 0 && ids.every((id) => this.selectedIds.has(id))
+      for (const id of ids) {
+        if (allSelected) this.selectedIds.delete(id)
+        else this.selectedIds.add(id)
+      }
+    },
+    /** 暂停整组（仅处理可暂停状态的子任务） */
+    async pauseGroup(groupId: string) {
+      const ids = this.groupChildIds(groupId).filter((id) => {
+        const s = this.byId.get(id)?.status
+        return !!s && ['downloading', 'probing', 'waiting'].includes(s)
+      })
+      if (ids.length) await api.pauseAll(ids)
+    },
+    /** 继续整组（仅处理暂停/失败状态的子任务） */
+    async resumeGroup(groupId: string) {
+      const ids = this.groupChildIds(groupId).filter((id) => {
+        const s = this.byId.get(id)?.status
+        return s === 'paused' || s === 'failed'
+      })
+      if (ids.length) await api.resumeAll(ids)
+    },
+    /** 删除整组（含子文件，默认同时删除已下载文件） */
+    async deleteGroup(groupId: string, keepFile = false) {
+      const ids = this.groupChildIds(groupId)
+      if (!ids.length) return
+      await api.deleteTasks(ids, keepFile)
+      for (const id of ids) this.selectedIds.delete(id)
     }
   }
 })

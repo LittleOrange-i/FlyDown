@@ -75,6 +75,19 @@ export default {
     limit: '限速',
     estimating: '预估中'
   },
+  group: {
+    files: '个文件',
+    done: '个已完成',
+    failed: '个失败',
+    downloading: '{n} 个下载中',
+    partial: '{done} 完成 / {fail} 失败',
+    expand: '展开文件列表',
+    collapse: '收起文件列表',
+    deleteConfirm: '确认删除该分组及其全部子任务？',
+    copyUrls: '复制全部链接',
+    copied: '已复制全部链接',
+    copyFailed: '复制失败，请检查浏览器/系统权限'
+  },
   detail: {
     title: '任务详情',
     segments: '连接分块',

@@ -208,6 +208,8 @@ export function registerIpc(deps: IpcDeps) {
         url: opts.url,
         filename: opts.filename,
         saveDir: opts.saveDir,
+        groupId: opts.groupId,
+        groupName: opts.groupName,
         referer: `https://www.modelscope.cn/models/${p.namespace}/${p.name}`
       })
     )

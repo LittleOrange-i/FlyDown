@@ -63,12 +63,15 @@ function bootstrap() {
     manager.init({
       onStatus: (rec) => {
         sendPush('task:status', rec)
-        if (rec.status === 'completed' && getSettings().system.notifyComplete) {
+        // 站点抓取批量下载的子文件：单个完成/失败不单独弹通知，统一在整组完成时通知一次，
+        // 避免几十个子文件各弹一次造成信息冲击
+        const grouped = !!rec.groupId
+        if (rec.status === 'completed' && getSettings().system.notifyComplete && !grouped) {
           notify('下载完成', rec.filename, () => {
             sendPush('task:status', rec)
           })
         }
-        if (rec.status === 'failed' && rec.error) {
+        if (rec.status === 'failed' && rec.error && !grouped) {
           notify('下载失败', `${rec.filename}: ${rec.error}`)
         }
       },
@@ -93,6 +96,22 @@ function bootstrap() {
           if (!st.afterDone.confirm) systemSleep()
           else notify('全部任务完成', '即将睡眠', () => systemSleep())
         }
+      },
+      onGroupCompleted: (groupId, groupName, summary) => {
+        if (!getSettings().system.notifyComplete) return
+        // 整组（站点抓取批量下载）全部进入终态后才通知一次：
+        // 有成功项 -> "下载完成"；全部失败 -> "下载失败"；全部取消 -> 不通知
+        if (summary.completed === 0 && summary.failed === 0) return
+        const title = summary.completed > 0 ? '下载完成' : '下载失败'
+        let body: string
+        if (summary.total === 1) {
+          body = groupName || '文件'
+        } else if (summary.failed > 0) {
+          body = `${groupName}：共 ${summary.total} 个文件，${summary.completed} 个已完成，${summary.failed} 个失败`
+        } else {
+          body = `${groupName}：${summary.completed} 个文件已全部下载完成`
+        }
+        notify(title, body, () => showMainWindow())
       }
     })
 

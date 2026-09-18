@@ -5,6 +5,7 @@ import { NButton, NInput, NTooltip, NDropdown, NIcon, useMessage, useDialog } fr
 import { computed, ref } from 'vue'
 import FdIcon from '../components/FdIcon.vue'
 import TaskRow from '../components/TaskRow.vue'
+import TaskGroupRow from '../components/TaskGroupRow.vue'
 import { useTasksStore } from '../stores/tasks'
 import { useAppStore } from '../stores/app'
 import { useSettingsStore } from '../stores/settings'
@@ -21,6 +22,16 @@ const search = computed({
   get: () => tasks.filter.search,
   set: (v: string) => (tasks.filter.search = v)
 })
+
+// 站点抓取批量下载按"整体文件结构"聚合展示，分组可折叠；默认展开
+const collapsedGroups = ref(new Set<string>())
+function toggleGroup(groupId: string) {
+  if (collapsedGroups.value.has(groupId)) collapsedGroups.value.delete(groupId)
+  else collapsedGroups.value.add(groupId)
+}
+function itemKey(item: (typeof tasks.grouped)[number]) {
+  return item.kind === 'group' ? `g:${item.groupId}` : item.id
+}
 
 const hasActive = computed(() => tasks.counts.active > 0)
 
@@ -188,7 +199,7 @@ function onThemeSelect(key: string) {
       <div class="col-actions"></div>
     </div>
     <div class="list-body">
-      <div v-if="!tasks.filtered.length" class="fd-empty">
+      <div v-if="!tasks.grouped.length" class="fd-empty">
         <svg viewBox="0 0 256 256">
           <defs>
             <linearGradient id="empty-lg" x1="0" y1="0" x2="1" y2="1">
@@ -204,7 +215,15 @@ function onThemeSelect(key: string) {
         <div style="font-weight: 600">{{ t('task.empty') }}</div>
         <div style="font-size: 12px">{{ t('task.emptyHint') }}</div>
       </div>
-      <TaskRow v-for="task in tasks.filtered" :key="task.id" :task="task" />
+      <template v-for="item in tasks.grouped" :key="itemKey(item)">
+        <TaskGroupRow
+          v-if="item.kind === 'group'"
+          :group="item"
+          :collapsed="collapsedGroups.has(item.groupId)"
+          @toggle="toggleGroup(item.groupId)"
+        />
+        <TaskRow v-else :task="item" />
+      </template>
     </div>
   </div>
 </template>

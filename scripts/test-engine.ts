@@ -74,7 +74,8 @@ const events = {
   onRemoved: () => {},
   onLog: (id, line) => console.log(`  [log] ${line}`),
   onSpeed: () => {},
-  onQueueEmpty: () => {}
+  onQueueEmpty: () => {},
+  onGroupCompleted: () => {}
 }
 
 function waitStatus(mgr, id, status, timeoutMs = 30000) {

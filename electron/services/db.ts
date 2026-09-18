@@ -9,6 +9,20 @@ const log = createLogger('db')
 
 let db: Database.Database | null = null
 
+/** 安全补列：仅当列不存在时 ALTER TABLE，兼容老版本数据库 */
+function ensureColumn(col: string, def: string): void {
+  if (!db) return
+  try {
+    const info = db.pragma('table_info(tasks)') as Array<{ name: string }>
+    if (!info.some((c) => c.name === col)) {
+      db.exec(`ALTER TABLE tasks ADD COLUMN ${col} ${def}`)
+      log.info(`db migrated: added column ${col}`)
+    }
+  } catch (e) {
+    log.warn(`ensureColumn ${col} failed:`, e)
+  }
+}
+
 export function initDb(userDataDir: string) {
   mkdirSync(userDataDir, { recursive: true })
   const file = join(userDataDir, 'flydown.db')
@@ -38,9 +52,12 @@ export function initDb(userDataDir: string) {
       error TEXT DEFAULT '',
       created_at INTEGER NOT NULL,
       completed_at INTEGER DEFAULT 0,
-      user_named INTEGER DEFAULT 0
+      user_named INTEGER DEFAULT 0,
+      group_id TEXT,
+      group_name TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+    CREATE INDEX IF NOT EXISTS idx_tasks_group ON tasks(group_id);
     CREATE TABLE IF NOT EXISTS segments (
       task_id TEXT NOT NULL,
       idx INTEGER NOT NULL,
@@ -64,6 +81,10 @@ export function initDb(userDataDir: string) {
     );
   `)
   log.info('db opened:', file)
+
+  // 旧库兼容：补建分组字段（group_id / group_name），避免老版本数据库缺列报错
+  ensureColumn('group_id', 'TEXT')
+  ensureColumn('group_name', 'TEXT')
 }
 
 export function closeDb() {
@@ -80,8 +101,8 @@ interface TaskRow {
   save_path: string; category: CategoryKey; status: TaskStatus
   total_size: number; received: number; segment_count: number; priority: number
   speed_limit_kb: number; ua: string; referer: string; cookies: string
-  etag: string; last_modified: string; error: string; created_at: number; completed_at: number
-  user_named: number
+  etag: string; last_modified: string;   error: string; created_at: number; completed_at: number
+  user_named: number; group_id: string | null; group_name: string | null
 }
 
 function rowToRecord(r: TaskRow): TaskRecord {
@@ -109,7 +130,9 @@ function rowToRecord(r: TaskRow): TaskRecord {
     error: r.error,
     createdAt: r.created_at,
     completedAt: r.completed_at,
-    userNamed: !!r.user_named
+    userNamed: !!r.user_named,
+    groupId: r.group_id ?? undefined,
+    groupName: r.group_name ?? undefined
   }
 }
 
@@ -117,10 +140,10 @@ export function insertTask(rec: Omit<TaskRecord, 'filePath'>): void {
   db!.prepare(`
     INSERT INTO tasks (id, kind, url, final_url, filename, save_path, category, status, total_size,
       received, segment_count, priority, speed_limit_kb, ua, referer, cookies, etag, last_modified,
-      error, created_at, completed_at, user_named)
+      error, created_at, completed_at, user_named, group_id, group_name)
     VALUES (@id, @kind, @url, @finalUrl, @filename, @savePath, @category, @status, @totalSize,
       @received, @segmentCount, @priority, @speedLimitKB, @ua, @referer, @cookies, @etag, @lastModified,
-      @error, @createdAt, @completedAt, @userNamed)
+      @error, @createdAt, @completedAt, @userNamed, @groupId, @groupName)
   `).run({
     ...rec,
     finalUrl: rec.finalUrl ?? null,
@@ -128,7 +151,9 @@ export function insertTask(rec: Omit<TaskRecord, 'filePath'>): void {
     error: rec.error ?? '',
     etag: rec.etag ?? '',
     lastModified: rec.lastModified ?? '',
-    userNamed: rec.userNamed ? 1 : 0
+    userNamed: rec.userNamed ? 1 : 0,
+    groupId: rec.groupId ?? null,
+    groupName: rec.groupName ?? null
   } as never)
 }
 
@@ -138,7 +163,8 @@ export function updateTaskFields(id: string, patch: Partial<TaskRecord>): void {
     category: 'category', status: 'status', totalSize: 'total_size', received: 'received',
     segmentCount: 'segment_count', priority: 'priority', speedLimitKB: 'speed_limit_kb',
     ua: 'ua', referer: 'referer', cookies: 'cookies', etag: 'etag', lastModified: 'last_modified',
-    error: 'error', completedAt: 'completed_at', userNamed: 'user_named'
+    error: 'error', completedAt: 'completed_at', userNamed: 'user_named',
+    groupId: 'group_id', groupName: 'group_name'
   }
   const sets: string[] = []
   const params: Record<string, unknown> = { id }
