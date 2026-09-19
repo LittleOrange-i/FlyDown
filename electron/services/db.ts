@@ -56,8 +56,6 @@ export function initDb(userDataDir: string) {
       group_id TEXT,
       group_name TEXT
     );
-    CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
-    CREATE INDEX IF NOT EXISTS idx_tasks_group ON tasks(group_id);
     CREATE TABLE IF NOT EXISTS segments (
       task_id TEXT NOT NULL,
       idx INTEGER NOT NULL,
@@ -82,9 +80,15 @@ export function initDb(userDataDir: string) {
   `)
   log.info('db opened:', file)
 
-  // 旧库兼容：补建分组字段（group_id / group_name），避免老版本数据库缺列报错
+  // 旧库兼容：补建分组字段（group_id / group_name），必须在建分组索引之前执行，
+  // 否则 CREATE INDEX ON tasks(group_id) 会在缺列的老数据库上直接报错。
   ensureColumn('group_id', 'TEXT')
   ensureColumn('group_name', 'TEXT')
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+    CREATE INDEX IF NOT EXISTS idx_tasks_group ON tasks(group_id);
+  `)
 }
 
 export function closeDb() {

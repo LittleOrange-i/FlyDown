@@ -54,14 +54,14 @@ export const api = {
   // capture
   captureStatus: () => b.invoke('capture:status', null) as Promise<{ listening: boolean; port: number; clients: number }>,
   // modelscope（魔搭社区）
-  msSearch: (payload: { keyword: string; page?: number; pageSize?: number; sort?: MsSortKey }) =>
+  msSearch: (payload: { keyword: string; page?: number; pageSize?: number; sort?: MsSortKey; criteria?: import('../../electron/shared/types').MsCriterion[] }) =>
     b.invoke('ms:search', payload) as Promise<MsSearchResult>,
   msFiles: (namespace: string, name: string) =>
     b.invoke('ms:files', { namespace, name }) as Promise<MsRepoInfo>,
   msDownload: (payload: MsDownloadRequest) =>
     b.invoke('ms:download', payload) as Promise<{ ids: string[]; skipped: string[] }>,
   msFacets: () => b.invoke('ms:facets', null) as Promise<MsFacets>,
-  msOrgs: (payload: { page?: number; pageSize?: number }) =>
+  msOrgs: (payload: { page?: number; pageSize?: number; keyword?: string }) =>
     b.invoke('ms:orgs', payload) as Promise<import('../../electron/shared/types').MsOrgsResult>,
   // push 订阅
   on: <K extends PushChannel>(channel: K, cb: (payload: PushEvents[K]) => void) => b.on(channel, cb as never)

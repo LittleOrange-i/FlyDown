@@ -177,6 +177,8 @@ export interface MsModelSummary {
   id: string
   namespace: string
   name: string
+  /** 卡片标题：中文名优先，为空则用 namespace/name */
+  displayName: string
   /** 下载次数 */
   downloads: number
   /** 收藏/点赞数 */
@@ -185,14 +187,18 @@ export interface MsModelSummary {
   updatedAt: string
   /** 任务标签（如 text-generation 等） */
   tasks: string[]
-  /** 参数量/规模标签（如 448.42B，可能为空） */
-  sizeLabel: string
+  /** 参数量标签（如 484.62B / 169.78M，可能为空） */
+  paramLabel: string
   /** 能力标签（如 Transformers / Safetensors） */
   libraries: string[]
+  /** 结构标签（如 qwen2、llama，官网"结构"筛选同源） */
+  modelTypes: string[]
   /** 开源协议（可能为空） */
   license: string
   /** 组织/作者名 */
   organization: string
+  /** 组织头像 URL（可能为空） */
+  avatar: string
   /** 模型介绍（取自 ReadMeContent 摘要，剥 Markdown；为空则不展示） */
   description: string
   /** 是否为新模型（官网 NEW 徽章来源） */
@@ -205,6 +211,33 @@ export interface MsSearchResult {
   page: number
   pageSize: number
   models: MsModelSummary[]
+  /** 官方聚合筛选数据（FiledAgg），驱动 框架/其他 标签面板 */
+  aggregations?: MsAggregations
+}
+
+/** 单个聚合项：值 + 命中数量 */
+export interface MsAggItem {
+  value: string
+  count: number
+}
+
+/** 搜索响应附带的字段聚合（框架/协议/结构/语种/标签） */
+export interface MsAggregations {
+  libraries: MsAggItem[]
+  license: MsAggItem[]
+  modelType: MsAggItem[]
+  language: MsAggItem[]
+  tags: MsAggItem[]
+}
+
+/** 官网 Criterion 筛选分类（与 dolphin API category 一致） */
+export type MsFilterCategory =
+  | 'tasks' | 'libraries' | 'license' | 'tags' | 'languages' | 'model_type' | 'organizations'
+
+/** 一条筛选条件：分类 + 值列表（OR 语义，同分类自动合并） */
+export interface MsCriterion {
+  category: MsFilterCategory
+  values: string[]
 }
 
 /** 仓库文件树节点（后端已聚合目录大小） */
@@ -240,35 +273,38 @@ export interface MsDownloadRequest {
 
 /* ---------------- 魔搭筛选标签（facets） ---------------- */
 
-/** 单个筛选标签：中英文展示名 + 搜索关键词 */
+/** 单个筛选标签：中英文展示名 + API 筛选值 */
 export interface MsFacetTag {
   /** 中文展示名 */
   zh: string
   /** 英文展示名 */
   en: string
-  /** 实际用于搜索的关键词（拼入查询串） */
+  /** Criterion 实际筛选值（任务=英文任务名，组织=namespace） */
   q: string
   /** 所属领域分组中文名（仅任务标签有，对齐官网按领域分组） */
   groupZh?: string
   /** 所属领域分组英文名 */
   groupEn?: string
+  /** 是否热门任务（官网"热门任务"置顶展示） */
+  hot?: boolean
 }
 
-/** 四个分类的筛选标签集合 */
+/** 任务筛选标签集合（框架/协议/结构/语种/标签改由搜索聚合 FiledAgg 驱动） */
 export interface MsFacets {
   /** 任务（接口 /api/v1/tasks） */
   tasks: MsFacetTag[]
-  /** 框架/能力（接口 /api/v1/frameworks） */
-  frameworks: MsFacetTag[]
-  /** 开源协议（无公开接口，内置精选） */
-  licenses: MsFacetTag[]
-  /** 语言（无公开接口，内置精选） */
-  languages: MsFacetTag[]
-  /**
-   * 组织（官方未提供未登录的公开接口，内置精选热门；
-   * 运行时还会由搜索结果中的 organization 动态聚合补充，做到接口驱动）
-   */
-  organizations: MsFacetTag[]
+}
+
+/** 组织条目（官网"组织"tab：头像 + 已发布模型数） */
+export interface MsOrgItem {
+  /** 组织名（namespace，Criterion 筛选值） */
+  name: string
+  /** 展示名（中文名优先） */
+  fullName: string
+  /** 头像 URL */
+  avatar: string
+  /** 已发布模型数 */
+  modelCnt: number
 }
 
 /* ---------------- 浏览器扩展 WS 协议 ---------------- */
@@ -373,11 +409,11 @@ export interface IpcChannels {
   // capture status
   'capture:status': { payload: null; result: { listening: boolean; port: number; clients: number } }
   // modelscope（魔搭社区）
-  'ms:search': { payload: { keyword: string; page?: number; pageSize?: number; sort?: MsSortKey }; result: MsSearchResult }
+  'ms:search': { payload: { keyword: string; page?: number; pageSize?: number; sort?: MsSortKey; criteria?: MsCriterion[] }; result: MsSearchResult }
   'ms:files': { payload: { namespace: string; name: string }; result: MsRepoInfo }
   'ms:download': { payload: MsDownloadRequest; result: { ids: string[]; skipped: string[] } }
   'ms:facets': { payload: null; result: MsFacets }
-  'ms:orgs': { payload: { page?: number; pageSize?: number }; result: MsOrgsResult }
+  'ms:orgs': { payload: { page?: number; pageSize?: number; keyword?: string }; result: MsOrgsResult }
 }
 
 /** 组织分页结果 */
@@ -385,13 +421,11 @@ export interface MsOrgsResult {
   total: number
   page: number
   pageSize: number
-  orgs: MsFacetTag[]
-  /** api=登录态接口拉取成功；builtin=官方接口需登录，内置清单分页兜底 */
-  source: 'api' | 'builtin'
+  orgs: MsOrgItem[]
 }
 
 /** 魔搭搜索排序键 */
-export type MsSortKey = 'default' | 'downloads' | 'likes' | 'updated'
+export type MsSortKey = 'default' | 'downloads' | 'likes' | 'updated' | 'created'
 
 export type IpcChannel = keyof IpcChannels
 
