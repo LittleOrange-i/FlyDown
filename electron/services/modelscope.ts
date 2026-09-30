@@ -4,7 +4,8 @@
  * 对接 ModelScope 公开 HTTP API，字段解析做了容错处理以应对接口字段变动。
  */
 import type {
-  MsDownloadRequest, MsFacetTag, MsFacets, MsFileNode, MsModelSummary, MsOrgsResult, MsRepoInfo, MsSearchResult, MsSortKey
+  MsAggItem, MsAggregations, MsCriterion, MsDownloadRequest, MsFacetTag, MsFacets, MsFileNode,
+  MsModelSummary, MsOrgItem, MsOrgsResult, MsRepoInfo, MsSearchResult, MsSortKey
 } from '../shared/types'
 import { DEFAULT_UA } from '../shared/constants'
 import { sanitizeFilename, join as joinPath, randomId } from './util'
@@ -94,12 +95,13 @@ function cacheGet<T>(map: Map<string, CacheEntry<T>>, key: string, ttl: number):
 
 /* ---------------- 字段解析 ---------------- */
 
-/** 服务端真实支持的排序值；下载量/收藏排序 API 不支持，映射回 Default 由前端页内排序 */
+/** 官网同款排序值（dolphin API SortBy 枚举，实测全部服务端排序） */
 const SORT_MAP: Record<MsSortKey, string> = {
   default: 'Default',
   updated: 'GmtModified',
-  downloads: 'Default',
-  likes: 'Default'
+  downloads: 'DownloadsCount',
+  likes: 'StarsCount',
+  created: 'GmtCreated'
 }
 
 function str(v: unknown, fallback = ''): string {
@@ -109,14 +111,59 @@ function num(v: unknown, fallback = 0): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback
 }
 
-/** 字节数 → 友好规模标签（主进程端，不依赖渲染工具） */
-function friendlySize(n: number): string {
-  if (n <= 0) return ''
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  let v = n
-  let i = 0
-  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++ }
-  return `${v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[i]}`
+/** 参数量 → 官网同款标签（484619644114 → 484.62B；169780000 → 169.78M） */
+function paramLabel(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return ''
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`
+  if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`
+  return String(n)
+}
+
+/** 框架值 → 官网展示名（接口返回小写，展示有固定大小写） */
+const LIB_LABELS: Record<string, string> = {
+  pytorch: 'PyTorch',
+  tensorflow: 'TensorFlow',
+  safetensors: 'Safetensors',
+  gguf: 'GGUF',
+  onnx: 'ONNX',
+  lora: 'LoRA',
+  transformer: 'Transformers',
+  transformers: 'Transformers',
+  diffusers: 'Diffusers',
+  mlx: 'MLX',
+  openvino: 'OpenVINO',
+  llamafile: 'Llamafile',
+  xinference: 'Xinference',
+  'sentence-transformers': 'sentence-transformers',
+  paddle: 'PaddlePaddle',
+  paddlepaddle: 'PaddlePaddle',
+  mindspore: 'MindSpore',
+  jax: 'JAX',
+  ktransformers: 'KTransformers'
+}
+export function libLabel(v: string): string {
+  return LIB_LABELS[v.toLowerCase()] ?? (v.charAt(0).toUpperCase() + v.slice(1))
+}
+
+/** 协议值 → 展示名（聚合接口返回小写原值，如 'apache license 2.0'） */
+const LICENSE_ACRONYMS = new Set(['mit', 'gpl', 'lgpl', 'agpl', 'afl', 'ecl', 'bsd', 'mpl', 'osl', 'cc', 'by', 'nc', 'nd', 'sa', 'ofl', 'unlicense'])
+export function licenseLabel(v: string): string {
+  if (!v) return ''
+  return v
+    .split(/\s+/)
+    .map((w) => (LICENSE_ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(' ')
+}
+
+/** 语言代码 → 中文名（官网语种组展示；未知代码原样显示） */
+const LANG_NAMES: Record<string, string> = {
+  en: '英语', zh: '中文', ja: '日语', fr: '法语', de: '德语', es: '西班牙语',
+  ru: '俄语', ko: '韩语', pt: '葡萄牙语', it: '意大利语', ar: '阿拉伯语', vi: '越南语',
+  th: '泰语', id: '印尼语', tr: '土耳其语', pl: '波兰语', nl: '荷兰语', hi: '印地语',
+  multilingual: '多语言', other: '其他'
+}
+export function langLabel(v: string): string {
+  return LANG_NAMES[v.toLowerCase()] ?? v
 }
 
 /** 剥 Markdown/HTML 为纯文本摘要，截断到 max 字符 */
@@ -148,6 +195,24 @@ function stripMd(text: string, max = 320): string {
   return s
 }
 
+/** ModelInfos 可能是对象或 JSON 字符串，取 safetensor.model_size（参数量） */
+function modelSizeOf(raw: any): number {
+  let mi = raw.ModelInfos
+  if (typeof mi === 'string') {
+    try { mi = JSON.parse(mi) } catch { mi = null }
+  }
+  if (!mi || typeof mi !== 'object') return 0
+  const direct = num(mi.model_size ?? mi.ModelSize)
+  if (direct > 0) return direct
+  for (const v of Object.values(mi)) {
+    if (v && typeof v === 'object') {
+      const s = num((v as any).model_size)
+      if (s > 0) return s
+    }
+  }
+  return 0
+}
+
 function parseModel(raw: any): MsModelSummary | null {
   if (!raw || typeof raw !== 'object') return null
   const namespace = str(raw.Path ?? raw.Namespace?.Name)
@@ -162,32 +227,58 @@ function parseModel(raw: any): MsModelSummary | null {
 
   const libsRaw = raw.Libraries ?? raw.libraries ?? []
   const libraries = (Array.isArray(libsRaw) ? libsRaw : [])
-    .map((l: any) => typeof l === 'string' ? l : str(l?.Name ?? l?.ID))
+    .map((l: any) => (typeof l === 'string' ? libLabel(l) : str(l?.Name ?? l?.ID)))
+    .filter(Boolean)
+
+  const typesRaw = raw.ModelType ?? raw.model_type ?? []
+  const modelTypes = (Array.isArray(typesRaw) ? typesRaw : [])
+    .map((t: any) => (typeof t === 'string' ? t : str(t?.Name)))
     .filter(Boolean)
 
   // LastUpdatedTime 为秒级时间戳，统一转 ISO 字符串
   const ts = num(raw.LastUpdatedTime ?? raw.GmtModified)
   const updatedAt = ts > 0 ? new Date(ts * 1000).toISOString() : str(raw.LastUpdatedTime ?? raw.GmtModified)
 
-  // 组织名：Organization.Name / ChineseName / 回退 namespace
-  const org = raw.Organization && typeof raw.Organization === 'object'
-    ? str(raw.Organization.Name ?? raw.Organization.ChineseName, namespace)
-    : namespace
+  // 组织：FullName（中文展示名）优先，头像用于卡片底部
+  const orgRaw = raw.Organization && typeof raw.Organization === 'object' ? raw.Organization : null
+  const org = orgRaw ? str(orgRaw.FullName ?? orgRaw.Name, namespace) : namespace
+  const avatar = orgRaw ? str(orgRaw.Avatar) : ''
 
   return {
     id: `${namespace}/${name}`,
     namespace,
     name,
+    displayName: str(raw.ChineseName) || `${namespace}/${name}`,
     downloads: num(raw.Downloads),
     likes: num(raw.Stars ?? raw.Likes),
     updatedAt,
     tasks,
-    sizeLabel: friendlySize(num(raw.StorageSize)),
+    paramLabel: paramLabel(modelSizeOf(raw)),
     libraries,
-    license: str(raw.License ?? raw.LicenseName),
+    modelTypes,
+    license: str(raw.LicenseName ?? raw.License),
     organization: org,
+    avatar,
     description: stripMd(str(raw.ReadMeContent ?? raw.Description)),
     isNew: !!raw.IsNewModel
+  }
+}
+
+/** 解析搜索响应附带的字段聚合（FiledAgg），驱动 框架/其他 面板 */
+function parseAggregations(raw: any): MsAggregations | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const list = (v: any): MsAggItem[] =>
+    (Array.isArray(v) ? v : [])
+      .map((x: any) => ({ value: str(x?.Value ?? x?.value), count: num(x?.Count ?? x?.count) }))
+      .filter((x: MsAggItem) => x.value)
+  const agg = raw.FiledAgg ?? raw.FieldAgg
+  if (!agg || typeof agg !== 'object') return undefined
+  return {
+    libraries: list(agg.libraries),
+    license: list(agg.license),
+    modelType: list(agg.model_type),
+    language: list(agg.language),
+    tags: list(agg.tags)
   }
 }
 
@@ -198,13 +289,15 @@ export async function searchModels(p: {
   page?: number
   pageSize?: number
   sort?: MsSortKey
+  criteria?: MsCriterion[]
 }): Promise<MsSearchResult> {
   const page = Math.max(1, p.page ?? 1)
-  const pageSize = Math.min(50, Math.max(1, p.pageSize ?? 20))
+  const pageSize = Math.min(50, Math.max(1, p.pageSize ?? 30))
   const sort: MsSortKey = p.sort ?? 'default'
   const keyword = (p.keyword ?? '').trim()
+  const criteria = (p.criteria ?? []).filter((c) => c.values.length)
 
-  const key = JSON.stringify({ keyword, page, pageSize, sort })
+  const key = JSON.stringify({ keyword, page, pageSize, sort, criteria })
   const cached = cacheGet(searchCache, key, SEARCH_TTL)
   if (cached) return cached
 
@@ -218,7 +311,12 @@ export async function searchModels(p: {
       SortBy: SORT_MAP[sort],
       Target: '',
       SingleCriterion: [],
-      Criterion: []
+      Criterion: criteria.map((c) => ({
+        category: c.category,
+        predicate: 'contains',
+        values: c.values,
+        sub_values: []
+      }))
     }
   })
   const data = json?.Data ?? {}
@@ -226,7 +324,7 @@ export async function searchModels(p: {
   const listRaw: any[] = Array.isArray(modelData.Models) ? modelData.Models : []
   const total = num(modelData.TotalCount, listRaw.length)
   const models = listRaw.map(parseModel).filter(Boolean) as MsModelSummary[]
-  const result: MsSearchResult = { total, page, pageSize, models }
+  const result: MsSearchResult = { total, page, pageSize, models, aggregations: parseAggregations(data) }
   searchCache.set(key, { data: result, at: Date.now() })
   return result
 }
@@ -371,50 +469,8 @@ export async function downloadFiles(
 
 /* ---------------- 筛选标签（facets） ---------------- */
 
-/**
- * 无公开接口的兜底清单（协议/语言/组织）。
- * 说明：魔搭官方仅 /api/v1/tasks、/api/v1/frameworks 为未登录可用的公开接口；
- * 组织接口 /api/v1/organizations 需登录（返回 "user not logged in"），语言/协议无公开接口。
- * 因此这三类使用内置精选；组织还会在渲染端由搜索结果动态聚合补充（接口驱动）。
- */
-const FALLBACK_LICENSES: MsFacetTag[] = [
-  { zh: 'Apache-2.0', en: 'Apache-2.0', q: 'apache-2.0' },
-  { zh: 'MIT', en: 'MIT', q: 'mit' },
-  { zh: '其他协议', en: 'Other', q: 'other' },
-  { zh: '社区', en: 'Community', q: 'community' },
-  { zh: '论文', en: 'Paper', q: 'paper' },
-  { zh: '数据集', en: 'Dataset', q: 'dataset' }
-]
-const FALLBACK_LANGUAGES: MsFacetTag[] = [
-  { zh: '中文', en: 'Chinese', q: '中文' },
-  { zh: 'English', en: 'English', q: 'English' }
-]
-const FALLBACK_ORGS: MsFacetTag[] = [
-  { zh: '通义千问', en: 'Qwen', q: 'Qwen' },
-  { zh: '深度求索', en: 'deepseek-ai', q: 'deepseek-ai' },
-  { zh: '智谱AI', en: 'ZhipuAI', q: 'ZhipuAI' },
-  { zh: '书生·浦语', en: 'InternLM', q: 'InternLM' },
-  { zh: '上海AI实验室', en: 'Shanghai_AI_Lab', q: 'Shanghai_AI_Lab' },
-  { zh: '智源', en: 'BAAI', q: 'BAAI' },
-  { zh: '清华THUDM', en: 'THUDM', q: 'THUDM' },
-  { zh: '封神榜', en: 'IDEA-CCNL', q: 'IDEA-CCNL' },
-  { zh: '腾讯', en: 'Tencent', q: 'Tencent' },
-  { zh: '阿里巴巴', en: 'Alibaba', q: 'Alibaba' },
-  { zh: '字节跳动', en: 'ByteDance', q: 'ByteDance' },
-  { zh: '百川', en: 'Baichuan', q: 'Baichuan' },
-  { zh: '零一万物', en: '01-ai', q: '01-ai' },
-  { zh: '月之暗面', en: 'Moonshot', q: 'Moonshot' },
-  { zh: '阶跃星辰', en: 'stepfun', q: 'stepfun' },
-  { zh: '讯飞', en: 'iFLYTEK', q: 'iFLYTEK' },
-  { zh: '网易有道', en: 'netease-youdao', q: 'netease-youdao' },
-  { zh: '元象', en: 'xverse', q: 'xverse' },
-  { zh: 'MiniMax', en: 'MiniMax', q: 'MiniMax' },
-  { zh: 'FlagOpen', en: 'FlagOpen', q: 'FlagOpen' },
-  { zh: 'ModelScope官方', en: 'AI-ModelScope', q: 'AI-ModelScope' },
-  { zh: 'OpenMMLab', en: 'OpenMMLab', q: 'OpenMMLab' },
-  { zh: 'Meta', en: 'facebook', q: 'facebook' },
-  { zh: 'Google', en: 'google', q: 'google' }
-]
+/** 官网"热门任务"置顶清单（按中文任务名匹配） */
+const HOT_TASKS = new Set(['文本生成', '文本生成图片', '文本生成视频', '视觉多模态理解', '语音合成', '统一多模态'])
 
 /** 拉取任务树（/api/v1/tasks），递归收集叶子任务并带上领域分组（对齐官网按领域分类），去重 */
 async function fetchTasks(): Promise<MsFacetTag[]> {
@@ -425,8 +481,9 @@ async function fetchTasks(): Promise<MsFacetTag[]> {
     for (const t of tasks ?? []) {
       const zh = str(t.ChineseName)
       const en = str(t.Name)
-      const q = zh || en
-      if (q) out.push({ zh, en: en || zh, q, groupZh, groupEn })
+      // Criterion tasks 分类的筛选值是英文任务名（官网实测），中文名仅用于展示
+      const q = en || zh
+      if (q) out.push({ zh: zh || en, en: en || zh, q, groupZh, groupEn, hot: HOT_TASKS.has(zh) })
       if (Array.isArray(t.Tasks) && t.Tasks.length) walk(t.Tasks, groupZh, groupEn)
     }
   }
@@ -440,101 +497,50 @@ async function fetchTasks(): Promise<MsFacetTag[]> {
 }
 
 /**
- * 框架/能力内置精选。
- * 说明：接口 /api/v1/frameworks 实测仅返回 pytorch/tensorflow 两条（官方数据不全），
- * 因此与官方接口结果合并去重：接口结果优先，其余由内置清单补全。
- */
-const BUILTIN_FRAMEWORKS: MsFacetTag[] = [
-  { zh: 'Transformers', en: 'Transformers', q: 'Transformers' },
-  { zh: 'Diffusers', en: 'Diffusers', q: 'Diffusers' },
-  { zh: 'Safetensors', en: 'Safetensors', q: 'Safetensors' },
-  { zh: 'GGUF', en: 'GGUF', q: 'GGUF' },
-  { zh: 'PyTorch', en: 'PyTorch', q: 'PyTorch' },
-  { zh: 'TensorFlow', en: 'TensorFlow', q: 'TensorFlow' },
-  { zh: 'ONNX', en: 'ONNX', q: 'ONNX' },
-  { zh: 'Core ML', en: 'Core ML', q: 'Core ML' },
-  { zh: 'TFLite', en: 'TFLite', q: 'TFLite' },
-  { zh: 'MindSpore', en: 'MindSpore', q: 'MindSpore' },
-  { zh: 'PaddlePaddle', en: 'PaddlePaddle', q: 'PaddlePaddle' },
-  { zh: 'JAX', en: 'JAX', q: 'JAX' },
-  { zh: 'sentencepiece', en: 'sentencepiece', q: 'sentencepiece' },
-  { zh: 'LlamaIndex', en: 'LlamaIndex', q: 'LlamaIndex' }
-]
-
-/** 拉取框架/能力（/api/v1/frameworks 接口 + 内置清单合并去重） */
-async function fetchFrameworks(): Promise<MsFacetTag[]> {
-  const out: MsFacetTag[] = []
-  const seen = new Set<string>()
-  const push = (f: MsFacetTag) => {
-    if (f.q && !seen.has(f.q)) { seen.add(f.q); out.push(f) }
-  }
-  try {
-    const json = await msFetch(`${BASE}/api/v1/frameworks`)
-    const list: any[] = json?.Data?.Frameworks ?? []
-    for (const f of list) {
-      const name = str(f.Name ?? f.Alias)
-      if (name) push({ zh: name, en: name, q: name })
-    }
-  } catch (e) {
-    log.warn('frameworks api failed, use builtin only:', e)
-  }
-  for (const f of BUILTIN_FRAMEWORKS) push(f)
-  return out
-}
-
-/**
- * 聚合四个分类的筛选标签。
- * - 任务/框架：来自真实公开接口（失败则降级为空，由兜底不影响其它分类）
- * - 协议/语言/组织：内置精选（官方无对应未登录公开接口）
+ * 任务筛选标签（/api/v1/tasks 公开接口）。
+ * 框架/协议/结构/语种/标签由搜索响应的 FiledAgg 聚合驱动（见 searchModels），
+ * 组织列表见 fetchOrgs。
  */
 export async function fetchFacets(): Promise<MsFacets> {
-  const [tasks, frameworks] = await Promise.allSettled([fetchTasks(), fetchFrameworks()])
-  return {
-    tasks: tasks.status === 'fulfilled' ? tasks.value : [],
-    frameworks: frameworks.status === 'fulfilled' ? frameworks.value : [],
-    licenses: FALLBACK_LICENSES,
-    languages: FALLBACK_LANGUAGES,
-    organizations: FALLBACK_ORGS
-  }
+  const tasks = await fetchTasks().catch((e) => {
+    log.warn('tasks api failed:', e)
+    return [] as MsFacetTag[]
+  })
+  return { tasks }
 }
 
 /**
- * 组织分页拉取。
- * 优先调用官方接口 /api/v1/organizations（未登录会业务报错）；
- * 失败则回退到内置精选清单的分页切片，渲染端再把搜索结果动态聚合的组织并入。
+ * 组织分页拉取（官网"组织"tab 同款接口）。
+ * PUT /api/v1/dolphin/organizations 未登录可用，按下载量排序返回热门组织，
+ * 含头像与已发布模型数（实测与官网展示一致）。
  */
-export async function fetchOrgs(p: { page?: number; pageSize?: number } = {}): Promise<MsOrgsResult> {
+export async function fetchOrgs(p: { page?: number; pageSize?: number; keyword?: string } = {}): Promise<MsOrgsResult> {
   const page = Math.max(1, p.page ?? 1)
   const pageSize = Math.min(50, Math.max(1, p.pageSize ?? 24))
-  try {
-    const json = await msFetch(`${BASE}/api/v1/organizations`, {
-      query: { PageSize: String(pageSize), PageNumber: String(page), SortBy: 'Default' }
-    })
-    const data = json?.Data ?? {}
-    const listRaw: any[] = data.Organizations ?? data.organizations ?? []
-    const total = num(data.TotalCount, listRaw.length)
-    const orgs: MsFacetTag[] = []
-    const seen = new Set<string>()
-    for (const o of listRaw) {
-      const name = str(o.Name ?? o.Path ?? o.Namespace)
-      if (!name || seen.has(name)) continue
-      seen.add(name)
-      orgs.push({
-        zh: str(o.ChineseName) || name,
-        en: str(o.FullName ?? o.EnglishName) || name,
-        q: name
-      })
+  const json = await msFetch(`${BASE}/api/v1/dolphin/organizations`, {
+    method: 'PUT',
+    body: {
+      PageSize: pageSize,
+      PageNumber: page,
+      SortBy: 'DownloadsCount',
+      Name: (p.keyword ?? '').trim()
     }
-    if (orgs.length) return { total, page, pageSize, orgs, source: 'api' }
-  } catch (e) {
-    log.warn('organizations api unavailable, fallback to builtin paging:', e)
+  })
+  const data = json?.Data ?? {}
+  const listRaw: any[] = Array.isArray(data.Suggests) ? data.Suggests : []
+  const total = num(data.TotalCount, listRaw.length)
+  const orgs: MsOrgItem[] = []
+  const seen = new Set<string>()
+  for (const o of listRaw) {
+    const name = str(o.Name)
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    orgs.push({
+      name,
+      fullName: str(o.FullName) || name,
+      avatar: str(o.Avatar),
+      modelCnt: num(o.ModelCnt)
+    })
   }
-  const start = (page - 1) * pageSize
-  return {
-    total: FALLBACK_ORGS.length,
-    page,
-    pageSize,
-    orgs: FALLBACK_ORGS.slice(start, start + pageSize),
-    source: 'builtin'
-  }
+  return { total, page, pageSize, orgs }
 }

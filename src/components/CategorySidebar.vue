@@ -144,24 +144,27 @@ function isCaptureParentActive(): boolean {
     <div class="side-spacer"></div>
 
     <div class="side-group">
-      <!-- 站点抓取：可展开分组 -->
-      <button class="side-item" :class="{ active: isCaptureParentActive() }" @click="clickCaptureParent">
+      <!-- 站点抓取：可展开分组（父项仅作为分组开关，不参与页面高亮，避免与子项双重高亮） -->
+      <button class="side-item side-parent" @click="clickCaptureParent">
         <FdIcon :d="ICONS.capture" />
         <span class="side-label">{{ $t('nav.captureGroup') }}</span>
         <FdIcon class="side-chevron" :class="{ open: captureExpanded }" :d="ICONS.chevron" />
       </button>
-      <template v-if="captureExpanded">
-        <button
-          v-for="item in captureChildren"
-          :key="item.key"
-          class="side-item side-child"
-          :class="{ active: isActive(item) }"
-          @click="clickMain(item)"
-        >
-          <FdIcon :d="item.d" />
-          <span class="side-label">{{ item.label }}</span>
-        </button>
-      </template>
+      <div class="side-collapse" :class="{ open: captureExpanded }">
+        <div class="side-collapse-inner">
+          <button
+            v-for="item in captureChildren"
+            :key="item.key"
+            class="side-item side-child"
+            :class="{ active: isActive(item) }"
+            :tabindex="captureExpanded ? 0 : -1"
+            @click="clickMain(item)"
+          >
+            <FdIcon :d="item.d" />
+            <span class="side-label">{{ item.label }}</span>
+          </button>
+        </div>
+      </div>
 
       <button
         v-for="item in mainNav"
@@ -227,7 +230,28 @@ function isCaptureParentActive(): boolean {
   color: var(--fd-primary);
   font-weight: 600;
 }
-/* 站点抓取子项：缩进 + 左侧竖线提示层级 */
+/* 站点抓取父项：分组开关，不着色高亮，仅弱化文字 */
+.side-parent {
+  color: var(--fd-text-3);
+  font-weight: 600;
+}
+/* 展开/折叠动画：grid 行高 0fr→1fr 平滑过渡 */
+.side-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.22s ease;
+}
+.side-collapse.open {
+  grid-template-rows: 1fr;
+}
+.side-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+/* 站点抓取子项：缩进 + 左侧圆点提示层级 */
 .side-child {
   padding-left: 26px;
   position: relative;
