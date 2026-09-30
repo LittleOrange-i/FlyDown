@@ -3,6 +3,15 @@ const $enabled = document.getElementById('enabled')
 const $status = document.getElementById('status')
 const $list = document.getElementById('list')
 const $clear = document.getElementById('clear')
+const $token = document.getElementById('token')
+
+// 访问令牌：与应用"设置 → 浏览器接管"中生成的令牌一致才能通过校验（应用未配置令牌时可留空）
+chrome.storage.local.get(['token']).then(({ token }) => {
+  $token.value = token || ''
+})
+$token.addEventListener('change', () => {
+  chrome.storage.local.set({ token: $token.value.trim() })
+})
 
 function render(state) {
   $enabled.checked = state.enabled

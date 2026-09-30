@@ -49,22 +49,32 @@ async function msFetch(path: string, opts: MsFetchOptions = {}): Promise<any> {
   if (opts.query) {
     for (const [k, v] of Object.entries(opts.query)) url.searchParams.set(k, v)
   }
-  const res = await fetch(url, {
-    method: opts.method ?? 'GET',
-    headers,
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-    signal: opts.signal
-  })
-  if (!res.ok) {
-    throw new Error(`ModelScope HTTP ${res.status} ${res.statusText}`)
+  // fetch 没有默认超时：接口偶发挂起会把 ms:* 的 IPC 无限期吊住（UI 永久转圈），统一 20 秒兜底
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(new Error('ModelScope 请求超时 (20s)')), 20_000)
+  const onOuterAbort = () => ac.abort(new Error('Aborted'))
+  opts.signal?.addEventListener('abort', onOuterAbort, { once: true })
+  try {
+    const res = await fetch(url, {
+      method: opts.method ?? 'GET',
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      signal: ac.signal
+    })
+    if (!res.ok) {
+      throw new Error(`ModelScope HTTP ${res.status} ${res.statusText}`)
+    }
+    const json = await res.json().catch(() => null)
+    if (!json) throw new Error('ModelScope 返回了非 JSON 内容')
+    // 魔搭用 Code 字段表示业务结果：200 成功，其它失败
+    if (json.Code !== undefined && json.Code !== 200) {
+      throw new Error(`ModelScope 业务错误: ${json.Message ?? json.Code}`)
+    }
+    return json
+  } finally {
+    clearTimeout(timer)
+    opts.signal?.removeEventListener('abort', onOuterAbort)
   }
-  const json = await res.json().catch(() => null)
-  if (!json) throw new Error('ModelScope 返回了非 JSON 内容')
-  // 魔搭用 Code 字段表示业务结果：200 成功，其它失败
-  if (json.Code !== undefined && json.Code !== 200) {
-    throw new Error(`ModelScope 业务错误: ${json.Message ?? json.Code}`)
-  }
-  return json
 }
 
 /* ---------------- 缓存（加速二次搜索/解析） ---------------- */
@@ -338,7 +348,9 @@ export async function downloadFiles(
   for (const path of safePaths) {
     const filename = sanitizeFilename(path.split('/').pop() ?? path)
     const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
-    const saveDir = joinPath(req.saveDir, modelDir, parent)
+    // 每级目录名都过一遍 sanitize：仓库路径可能含 Windows 非法字符/保留名，直接用会让建目录失败
+    const safeParent = parent ? parent.split('/').map((seg) => sanitizeFilename(seg)).join('/') : ''
+    const saveDir = joinPath(req.saveDir, modelDir, safeParent)
     try {
       const r = await createTask({
         url: resolveUrl(req.namespace, req.name, path),

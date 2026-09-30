@@ -53,6 +53,9 @@ export const api = {
   downloadMedia: (id: string) => b.invoke('media:download', { id }),
   // capture
   captureStatus: () => b.invoke('capture:status', null) as Promise<{ listening: boolean; port: number; clients: number }>,
+  // "弹窗确认接管"的答复：accepted=false 时浏览器原生下载继续
+  confirmCapture: (reqId: string, accepted: boolean) =>
+    b.invoke('capture:confirm', { reqId, accepted }) as Promise<boolean>,
   // modelscope（魔搭社区）
   msSearch: (payload: { keyword: string; page?: number; pageSize?: number; sort?: MsSortKey }) =>
     b.invoke('ms:search', payload) as Promise<MsSearchResult>,

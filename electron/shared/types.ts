@@ -114,6 +114,8 @@ export interface CaptureRule {
   extWhitelist: string[]     // ['.zip','.exe',...]
   minSizeMB: number          // 0 = 不过滤
   excludedDomains: string[]  // 永不接管的域名
+  /** 访问令牌：非空时扩展 HELLO 必须携带匹配值（防本机其它程序伪造接管/嗅探请求） */
+  token: string
 }
 
 export interface SpeedSchedule {
@@ -277,11 +279,14 @@ export interface WsHello {
   type: 'HELLO'
   version: number
   client: string
+  /** 访问令牌：应用设置里配置了 token 时必须携带匹配值（防本机其它进程伪造请求） */
+  token?: string
 }
 export interface WsHelloAck {
   type: 'HELLO_ACK'
+  /** false = 校验失败（如令牌不匹配），此时不带 config */
   ok: boolean
-  config: {
+  config?: {
     mode: 'auto' | 'ask'
     extWhitelist: string[]
     minSizeMB: number
@@ -317,9 +322,11 @@ export interface WsMediaFound {
 }
 export interface WsPing { type: 'PING' }
 export interface WsPong { type: 'PONG' }
+/** 通知扩展取消浏览器原生下载（自动接管建任务成功后，或"弹窗确认"里用户点了接管） */
+export interface WsCancelDownload { type: 'CANCEL_DOWNLOAD'; reqId: string }
 
 export type WsClientMessage = WsHello | WsTakeover | WsMediaFound | WsPing
-export type WsServerMessage = WsHelloAck | WsTakeoverAck | WsPong
+export type WsServerMessage = WsHelloAck | WsTakeoverAck | WsCancelDownload | WsPong
 
 /** 嗅探到的媒体资源（DB 记录） */
 export interface MediaItem {
@@ -372,6 +379,8 @@ export interface IpcChannels {
   'media:download': { payload: { id: string }; result: boolean }
   // capture status
   'capture:status': { payload: null; result: { listening: boolean; port: number; clients: number } }
+  // 渲染进程对"弹窗确认接管"的答复：accepted=false 时让浏览器原生下载继续
+  'capture:confirm': { payload: { reqId: string; accepted: boolean }; result: boolean }
   // modelscope（魔搭社区）
   'ms:search': { payload: { keyword: string; page?: number; pageSize?: number; sort?: MsSortKey }; result: MsSearchResult }
   'ms:files': { payload: { namespace: string; name: string }; result: MsRepoInfo }
@@ -403,7 +412,7 @@ export interface PushEvents {
   'app:speed': { speed: number; samples: number[]; active: number; waiting: number }
   'media:found': MediaItem
   'clipboard:captured': { url: string }
-  'capture:takeover-ask': { url: string; filename: string; size: number; fromPage: string }
+  'capture:takeover-ask': { reqId: string; url: string; filename: string; size: number; fromPage: string }
   'ui:open-new-task': { url?: string }
   'settings:changed': AppSettings
 }

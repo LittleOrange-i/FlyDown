@@ -20,6 +20,15 @@ import { createLogger } from '../logger'
 
 const log = createLogger('manager')
 
+/** 任务类型判定：只看 URL 的 pathname。查询串里恰好出现 ".m3u8"（如 download?f=a.m3u8&token=x）不应误判为 HLS */
+function resolveTaskKind(url: string): TaskKind {
+  if (/^ftp:/i.test(url)) return 'ftp'
+  try {
+    if (new URL(url).pathname.toLowerCase().endsWith('.m3u8')) return 'hls'
+  } catch { /* 非法 URL 由调用方按无效链接跳过 */ }
+  return 'http'
+}
+
 export interface ManagerEvents extends EngineEvents {
   onSpeed(speed: number, samples: number[], active: number, waiting: number): void
   onProgressBatch(batch: TaskProgress[]): void
@@ -41,6 +50,8 @@ export class DownloadManager {
   private timer: NodeJS.Timeout | null = null
   private events: ManagerEvents | null = null
   private afterDoneLatch = false
+  /** 本会话是否真实发生过下载（任一任务进入 downloading/probing）："全部完成后"动作触发的前提 */
+  private hasDownloadedThisSession = false
   /** groupId -> 该组包含的任务 id 集合（仅站点抓取批量下载会填充） */
   private groupIds = new Map<string, Set<string>>()
   /** 已发送过整体完成通知的组，避免重复通知 */
@@ -110,9 +121,20 @@ export class DownloadManager {
     const st = getSettings()
     const action = st.afterDone.action
     if (action === 'none') return
-    // 只有"手动没有排队任务"且发生过下载才算
-    const hasWaiting = [...this.tasks.values()].some((t) => t.record.status === 'waiting')
-    if (hasWaiting) return
+    // 只有"手动没有排队任务"且发生过下载才算：
+    // 1) 本会话至少跑过一次下载 —— 刚启动时只有历史暂停/完成任务，不能直接关机/退出；
+    // 2) 没有排队/挂起中的任务 —— 用户主动"暂停全部"或定时暂停不是队列自然排空。
+    // 此前缺这两个守卫，启动即关机 / 暂停全部即关机，是严重误触发
+    if (!this.hasDownloadedThisSession) return
+    let blocked = false
+    for (const t of this.tasks.values()) {
+      const s = t.record.status
+      if (s === 'waiting' || s === 'paused') {
+        blocked = true
+        break
+      }
+    }
+    if (blocked) return
     this.afterDoneLatch = true
     this.events?.onQueueEmpty()
   }
@@ -189,6 +211,11 @@ export class DownloadManager {
         // 任务被删除后，后台 cancel/收尾仍可能回调状态（如 canceled/completed）。
         // 此时必须停止转发，否则渲染层会把已删除的任务重新插回列表（表现为"删不掉"）。
         if (!self.tasks.has(rec.id)) return
+        // "本会话发生过下载"的标记放在状态回调而不是 tick 采样里：
+        // 秒完成的小任务可能整个生命周期都落在两次采样之间，放采样里 afterDone 会漏触发
+        if (rec.status === 'downloading' || rec.status === 'probing') {
+          self.hasDownloadedThisSession = true
+        }
         self.dirty.add(rec.id)
         self.events?.onStatus({ ...rec })
         if (rec.status === 'completed' || rec.status === 'failed') {
@@ -217,6 +244,8 @@ export class DownloadManager {
 
     const ids: string[] = []
     const skipped: string[] = []
+    // 新任务入队：解除"队列已排空"的一次性闩锁，afterDone 才能在新队列再次排空时触发
+    this.resetAfterDoneLatch()
     for (const url of urls) {
       if (!/^(https?|ftp):\/\//i.test(url)) {
         skipped.push(url)
@@ -232,11 +261,13 @@ export class DownloadManager {
       }
       const guessed = filenameFromUrl(url)
       const isUserNamed = !!(opts.filename && urls.length === 1)
-      const filename = sanitizeFilename(isUserNamed ? opts.filename! : guessed)
+      let filename = sanitizeFilename(isUserNamed ? opts.filename! : guessed)
       const category: CategoryKey = opts.category ?? extCategory(filename)
       const categoryDir = st.storage.categoryDirs[category]
       const savePath = opts.saveDir || (categoryDir ? categoryDir : st.storage.defaultDir)
-      const kind: TaskKind = url.toLowerCase().includes('.m3u8') ? 'hls' : /^ftp:/i.test(url) ? 'ftp' : 'http'
+      // 同目录同名文件已被未完成任务占用时自动加序号，避免多个任务并发写同一个 .part 造成数据交叉污染
+      filename = this.avoidPathConflict(savePath, filename)
+      const kind: TaskKind = resolveTaskKind(url)
       const rec: TaskRecord = {
         id: randomId(),
         kind,
@@ -419,8 +450,9 @@ export class DownloadManager {
     const t = this.tasks.get(id)
     if (!t) return false
     if (t.isRunning()) await t.pause()
-    // 清理 .part 与分块
-    t.removeFile()
+    // 清理 .part 与旧产物：用 clearFiles 而不是 removeFile —— 后者会打上"废弃"标记，
+    // 导致重新下载完成后 finalize 拒绝落盘，任务永久卡在"下载中"
+    ;(t as { clearFiles?: () => void }).clearFiles?.()
     db.clearSegments(id)
     db.updateTaskFields(id, { received: 0, totalSize: -1, etag: '', lastModified: '', error: '', status: 'waiting' })
     t.record.received = 0
@@ -471,10 +503,31 @@ export class DownloadManager {
     const t = this.tasks.get(id)
     if (!t) return false
     Object.assign(t.record, patch)
-    if (patch.filename) t.record.filePath = join(t.record.savePath, patch.filename)
+    // 改名或改目录都要重算 filePath：只改 savePath 时若不同步，后续写入仍会落到旧目录
+    if (patch.filename || patch.savePath) {
+      t.record.filePath = join(t.record.savePath, t.record.filename)
+    }
     db.updateTaskFields(id, patch)
     this.events?.onStatus({ ...t.record })
     return true
+  }
+
+  /** 同目录下同名目标已被未完成任务占用时，自动追加 (1) (2)... 序号（仅按内存任务表判断，不查磁盘） */
+  private avoidPathConflict(savePath: string, filename: string): string {
+    const taken = (name: string) =>
+      [...this.tasks.values()].some(
+        (t) =>
+          t.record.filePath === join(savePath, name) &&
+          !['completed', 'failed', 'canceled'].includes(t.record.status)
+      )
+    if (!taken(filename)) return filename
+    const m = /\.([a-z0-9]+)$/i.exec(filename)
+    const ext = m ? `.${m[1]}` : ''
+    const stem = ext ? filename.slice(0, filename.length - ext.length) : filename
+    for (let i = 1; ; i++) {
+      const candidate = `${stem} (${i})${ext}`
+      if (!taken(candidate)) return candidate
+    }
   }
 
   taskIds(): string[] {

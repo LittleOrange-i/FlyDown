@@ -18,12 +18,14 @@ interface Deps {
   getSettings: () => AppSettings
   createTask: (url: string, filename?: string, referer?: string) => Promise<boolean>
   pushMedia: (item: MediaItem) => void
-  pushTakeoverAsk: (info: { url: string; filename: string; size: number; fromPage: string }) => void
+  pushTakeoverAsk: (info: { reqId: string; url: string; filename: string; size: number; fromPage: string }) => void
 }
 
 let wss: WebSocketServer | null = null
 let deps: Deps | null = null
 let clientCount = 0
+/** 当前连接的扩展客户端：确认接管后需要向它们下发"取消浏览器原生下载" */
+const clients = new Set<WebSocket>()
 
 export function startWsServer(d: Deps): void {
   deps = d
@@ -45,6 +47,8 @@ export function restartWsServer(): void {
     wss.on('error', (e) => log.error('ws server error:', e))
     wss.on('connection', (ws, req) => {
       clientCount++
+      clients.add(ws)
+      let authed = false
       const remote = req.socket.remoteAddress
       log.info(`extension connected from ${remote} (clients=${clientCount})`)
       ws.on('message', (data) => {
@@ -54,10 +58,24 @@ export function restartWsServer(): void {
         } catch {
           return
         }
+        // 令牌校验：设置里配置了 token 时，首条 HELLO 必须携带匹配值，
+        // 防止本机其它进程直连该端口伪造接管/嗅探请求。未配置 token 时不校验（兼容旧用法）
+        if (!authed) {
+          if (msg.type !== 'HELLO') return
+          const token = deps!.getSettings().capture.token
+          if (token && msg.token !== token) {
+            log.warn(`extension auth failed from ${remote} (token mismatch)`)
+            try { ws.send(JSON.stringify({ type: 'HELLO_ACK', ok: false } satisfies WsServerMessage)) } catch { /* ignore */ }
+            ws.close(1008, 'token mismatch')
+            return
+          }
+          authed = true
+        }
         void handleMessage(ws, msg)
       })
       ws.on('close', () => {
         clientCount = Math.max(0, clientCount - 1)
+        clients.delete(ws)
         log.info(`extension disconnected (clients=${clientCount})`)
       })
       ws.on('error', () => { /* ignore */ })
@@ -72,6 +90,24 @@ export function stopWsServer(): void {
     try { wss.close() } catch { /* ignore */ }
     wss = null
   }
+  clients.clear()
+}
+
+function broadcast(m: WsServerMessage): void {
+  const text = JSON.stringify(m)
+  for (const ws of clients) {
+    try { ws.send(text) } catch { /* ignore */ }
+  }
+}
+
+/**
+ * 渲染进程对"弹窗确认"的答复。
+ * 接受 → 通知扩展取消浏览器原生下载（扩展端保存了 reqId → downloadId 的映射）；
+ * 忽略 → 什么都不做，让浏览器原生下载继续（此前扩展先取消再询问，点忽略文件就丢了）。
+ */
+export function confirmTakeover(reqId: string, accepted: boolean): void {
+  if (!accepted) return
+  broadcast({ type: 'CANCEL_DOWNLOAD', reqId })
 }
 
 export function captureStatus(): { listening: boolean; port: number; clients: number } {
@@ -122,10 +158,12 @@ async function handleMessage(ws: WebSocket, msg: WsClientMessage): Promise<void>
         return
       }
       if (st.capture.mode === 'ask') {
-        deps.pushTakeoverAsk({ url, filename: msg.filename || '', size: msg.size || 0, fromPage: msg.fromPage || '' })
+        deps.pushTakeoverAsk({ reqId: msg.reqId, url, filename: msg.filename || '', size: msg.size || 0, fromPage: msg.fromPage || '' })
         reply({ type: 'TAKEOVER_ACK', reqId: msg.reqId, accepted: true })
       } else {
         const ok = await deps.createTask(url, msg.filename || undefined, msg.referrer || undefined)
+        // 任务已建：通知扩展取消浏览器原生下载，避免同一文件下两遍
+        if (ok) broadcast({ type: 'CANCEL_DOWNLOAD', reqId: msg.reqId })
         reply({ type: 'TAKEOVER_ACK', reqId: msg.reqId, accepted: ok, reason: ok ? undefined : '创建任务失败' })
       }
       break

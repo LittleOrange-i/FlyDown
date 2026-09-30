@@ -33,11 +33,7 @@ export const useSettingsStore = defineStore('settings', {
 
 /** 供非组件模块同步读取（settings:changed 推送时更新） */
 export function getSettings(): AppSettings {
-  if (!current) {
-    // 极早调用（如 i18n 初始化）：返回最小占位，后续 load() 会覆盖
-    current = null
-    throw new Error('settings not loaded yet')
-  }
+  if (!current) throw new Error('settings not loaded yet')
   return current
 }
 

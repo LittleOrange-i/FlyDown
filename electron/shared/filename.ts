@@ -13,7 +13,8 @@ export function sanitizeFilename(name: string): string {
   const base = n.replace(/\.[^.]*$/, '')
   const ext = n.slice(base.length)
   if (reserved.test(base)) n = '_' + base + ext
-  return n.slice(0, 200)
+  // 按 Unicode 码点截断：直接 slice 会切断代理对（emoji 等）产生非法字符
+  return Array.from(n).slice(0, 200).join('')
 }
 
 /**

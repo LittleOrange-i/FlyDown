@@ -52,7 +52,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
       '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.bin', '.crx'
     ],
     minSizeMB: 1,
-    excludedDomains: []
+    excludedDomains: [],
+    token: ''
   },
   speedSchedules: [],
   timerStart: { enabled: false, time: '09:00' },
@@ -105,7 +106,7 @@ export const INVOKE_CHANNELS = [
   'shell:openPath', 'shell:showItemInFolder', 'shell:openExternal',
   'app:info', 'app:quit', 'app:window', 'app:powerAction',
   'media:list', 'media:clear', 'media:download',
-  'capture:status',
+  'capture:status', 'capture:confirm',
   'ms:search', 'ms:files', 'ms:download', 'ms:facets', 'ms:orgs'
 ] as const
 

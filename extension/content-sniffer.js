@@ -27,10 +27,17 @@
       found.add(url)
       const tag = el.tagName.toLowerCase()
       const ext = (/\.([a-z0-9]{1,8})$/i.exec(url.split('?')[0]) || [])[1] || ''
+      // URL 带畸形 % 序列时 decodeURIComponent 会抛 URIError，不捕获会中断整轮扫描
+      let name = ''
+      try {
+        name = decodeURIComponent(url.split('/').pop().split('?')[0]) || ''
+      } catch {
+        name = url.split('/').pop().split('?')[0] || ''
+      }
       items.push({
         url,
         pageUrl: location.href,
-        filename: decodeURIComponent(url.split('/').pop().split('?')[0]) || `media_${Date.now()}`,
+        filename: name || `media_${Date.now()}`,
         mediaType: tag === 'audio' ? 'audio' : ext === 'm3u8' ? 'm3u8' : 'video',
         size: 0
       })

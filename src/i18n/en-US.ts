@@ -249,6 +249,11 @@ export default {
     capture: {
       enabled: 'Enable browser capture',
       port: 'Local communication port',
+      token: 'Access token (local check)',
+      tokenGen: 'Generate',
+      tokenCopy: 'Copy',
+      tokenCopied: 'Token copied',
+      tokenHint: 'Generate it and paste the same token in the extension popup to prevent forged takeover requests from other local apps; leave empty to skip the check. The extension reconnects automatically after the token changes',
       mode: 'Capture mode',
       modeAuto: 'Create task automatically',
       modeAsk: 'Ask before capture',

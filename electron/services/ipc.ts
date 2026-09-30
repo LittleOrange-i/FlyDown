@@ -12,7 +12,7 @@ import type { DownloadManager } from './engine/DownloadManager'
 import { getSettings, setSettings, exportSettingsJson, importSettingsJson } from './settings'
 import * as db from './db'
 import { markProcessed, setClipboardMonitorEnabled } from './clipboardMonitor'
-import { restartWsServer, captureStatus } from './wsServer'
+import { restartWsServer, captureStatus, confirmTakeover } from './wsServer'
 import { rebuildMenu } from './tray'
 import { systemShutdown, systemSleep } from './powerActions'
 import { extensionDir } from './paths'
@@ -30,6 +30,7 @@ interface IpcDeps {
 }
 
 let winGetter: (() => BrowserWindow | null) | null = null
+let hotkeyRegistrar: (() => void) | null = null
 
 export function sendPush<K extends PushChannel>(channel: K, payload: PushEvents[K]) {
   const win = winGetter?.()
@@ -40,6 +41,7 @@ export function sendPush<K extends PushChannel>(channel: K, payload: PushEvents[
 
 export function registerIpc(deps: IpcDeps) {
   winGetter = deps.getWindow
+  hotkeyRegistrar = deps.registerHotkey
 
   const handle = <K extends keyof IpcChannels>(ch: K, fn: (payload: IpcChannels[K]['payload']) => Promise<IpcChannels[K]['result']> | IpcChannels[K]['result']) => {
     ipcMain.handle(ch, async (_e, payload) => {
@@ -157,7 +159,8 @@ export function registerIpc(deps: IpcDeps) {
     extensionDir: extensionDir()
   }))
   handle('app:quit', () => {
-    app.exit(0)
+    // 走 quit 而不是 exit：让 before-quit/will-quit 的清理（暂停任务、关库、注销快捷键）有机会执行
+    app.quit()
     return true
   })
   handle('app:window', (p) => {
@@ -196,6 +199,11 @@ export function registerIpc(deps: IpcDeps) {
 
   /* ---- capture ---- */
   handle('capture:status', () => captureStatus())
+  // "弹窗确认"答复：接受 → 通知扩展取消浏览器原生下载；忽略 → 让浏览器继续下载
+  handle('capture:confirm', (p) => {
+    confirmTakeover(p.reqId, p.accepted)
+    return true
+  })
 
   /* ---- modelscope（魔搭社区） ---- */
   handle('ms:search', (p) => msSearch(p))
@@ -234,6 +242,10 @@ export function applySettingsPatch(patch: DeepPartial<AppSettings>): AppSettings
   }
   if (patch.system?.autoStart !== undefined) {
     app.setLoginItemSettings({ openAtLogin: next.system.autoStart })
+  }
+  // 全局快捷键变更需重新注册，否则改完要重启应用才生效
+  if (patch.system?.globalHotkey !== undefined) {
+    hotkeyRegistrar?.()
   }
   rebuildMenu()
   return next

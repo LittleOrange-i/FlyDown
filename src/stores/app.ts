@@ -20,7 +20,7 @@ export const useAppStore = defineStore('app', {
     newTaskOpen: false,
     newTaskUrl: '',
     clipboardAsk: null as null | { url: string },
-    takeoverAsk: null as null | { url: string; filename: string; size: number; fromPage: string },
+    takeoverAsk: null as null | { reqId: string; url: string; filename: string; size: number; fromPage: string },
     // 侧栏折叠
     sidebarCollapsed: false,
     navKey: 'home' as string

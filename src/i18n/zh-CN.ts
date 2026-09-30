@@ -249,6 +249,11 @@ export default {
     capture: {
       enabled: '启用浏览器接管',
       port: '本地通信端口',
+      token: '访问令牌（本机校验）',
+      tokenGen: '生成',
+      tokenCopy: '复制',
+      tokenCopied: '令牌已复制',
+      tokenHint: '生成后在浏览器扩展弹窗中粘贴同一令牌并保存，防止本机其它程序伪造接管请求；留空不校验。修改令牌后扩展会自动重连',
       mode: '接管方式',
       modeAuto: '自动创建任务',
       modeAsk: '弹窗确认',

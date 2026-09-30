@@ -90,6 +90,22 @@ async function refreshCapture() {
 async function openExtDir() {
   await api.openPath(app.extensionDir)
 }
+// 访问令牌：生成后在扩展弹窗粘贴同一令牌，防止本机其它程序伪造接管/嗅探请求
+function genCaptureToken() {
+  const buf = new Uint8Array(16)
+  crypto.getRandomValues(buf)
+  const token = Array.from(buf).map((b) => b.toString(16).padStart(2, '0')).join('')
+  patch({ capture: { token } })
+}
+async function copyCaptureToken() {
+  const token = s.value?.capture.token
+  if (!token) return
+  await navigator.clipboard.writeText(token)
+  message.success(t('settings.capture.tokenCopied'))
+}
+function clearCaptureToken() {
+  patch({ capture: { token: '' } })
+}
 
 /* ---------- 限速计划 ---------- */
 const dayOptions = computed(() =>
@@ -340,6 +356,19 @@ async function importSettingsFile(e: Event) {
               <n-input-number :value="s.capture.port" :min="1024" :max="65535"
                 @update:value="(v: number | null) => patch({ capture: { port: v ?? 21510 } })" />
             </n-form-item>
+            <n-form-item :label="t('settings.capture.token')">
+              <div class="token-row">
+                <div class="dir-row">
+                  <n-input :value="s.capture.token" readonly class="fd-selectable" />
+                  <n-button size="small" @click="genCaptureToken">{{ t('settings.capture.tokenGen') }}</n-button>
+                  <n-button size="small" quaternary :disabled="!s.capture.token" @click="copyCaptureToken">
+                    {{ t('settings.capture.tokenCopy') }}
+                  </n-button>
+                  <n-button v-if="s.capture.token" size="small" quaternary @click="clearCaptureToken">✕</n-button>
+                </div>
+                <div class="token-hint">{{ t('settings.capture.tokenHint') }}</div>
+              </div>
+            </n-form-item>
             <n-form-item :label="t('settings.capture.mode')">
               <n-radio-group :value="s.capture.mode" @update:value="(v: string) => patch({ capture: { mode: v as never } })">
                 <n-radio value="auto">{{ t('settings.capture.modeAuto') }}</n-radio>
@@ -508,6 +537,15 @@ async function importSettingsFile(e: Event) {
   display: flex;
   gap: 8px;
   width: 100%;
+}
+.token-row {
+  width: 100%;
+}
+.token-hint {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--fd-text-3);
+  line-height: 1.5;
 }
 .cat-dirs {
   display: flex;

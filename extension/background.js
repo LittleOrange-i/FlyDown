@@ -21,16 +21,31 @@ let config = {
   excludedDomains: []
 }
 let reconnectDelay = RECONNECT_MIN_MS
+let appToken = '' // 访问令牌：与应用"设置 → 浏览器接管"中的令牌配对（留空不校验）
 let mediaList = [] // 嗅探到的媒体 {url, pageUrl, filename, mediaType, size, ts}
 const MAX_MEDIA = 100
+/** reqId -> 浏览器下载 id：接管确认（auto 或用户点确认）到达后再取消原生下载 */
+const pendingTakeovers = new Map()
+const PENDING_TTL_MS = 10 * 60 * 1000
 
 init()
 
 async function init() {
-  const stored = await chrome.storage.local.get(['enabled', 'port', 'mediaList'])
+  const stored = await chrome.storage.local.get(['enabled', 'port', 'mediaList', 'token'])
   enabled = stored.enabled !== false
   if (typeof stored.port === 'number') wsPort = stored.port
   if (Array.isArray(stored.mediaList)) mediaList = stored.mediaList
+  if (typeof stored.token === 'string') appToken = stored.token
+
+  // 令牌在弹窗里被修改 → 断开当前连接，用新令牌重新握手
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.token) {
+      appToken = changes.token.newValue || ''
+      if (ws) {
+        try { ws.close() } catch { /* ignore */ }
+      }
+    }
+  })
 
   chrome.alarms.create('keepalive', { periodInMinutes: 0.5 })
   chrome.alarms.onAlarm.addListener((a) => {
@@ -105,7 +120,7 @@ function connect() {
   }
   ws.onopen = () => {
     reconnectDelay = RECONNECT_MIN_MS
-    sendToApp({ type: 'HELLO', version: 1, client: 'flydown-extension' })
+    sendToApp({ type: 'HELLO', version: 1, client: 'flydown-extension', token: appToken })
     setBadge()
   }
   ws.onmessage = (ev) => {
@@ -116,9 +131,24 @@ function connect() {
       return
     }
     if (msg.type === 'HELLO_ACK') {
+      if (msg.ok === false) {
+        // 应用配置了访问令牌但本地没有/不匹配：提示去弹窗粘贴
+        notifyOnce('FlyDown', '连接被拒绝：访问令牌不匹配，请在扩展弹窗中粘贴应用设置里的令牌')
+        return
+      }
       if (msg.config) {
         config = msg.config
         void chrome.storage.local.set({ config })
+      }
+    } else if (msg.type === 'CANCEL_DOWNLOAD') {
+      // 应用已为该请求建好任务（自动模式）或用户点了"接管下载"（确认模式）：
+      // 此时才取消浏览器原生下载。此前是先取消再询问，用户点"忽略"文件就丢了
+      const id = pendingTakeovers.get(msg.reqId)
+      if (id != null) {
+        pendingTakeovers.delete(msg.reqId)
+        try {
+          chrome.downloads.cancel(id, () => void chrome.runtime.lastError)
+        } catch { /* 下载可能已结束 */ }
       }
     }
   }
@@ -187,19 +217,14 @@ async function onDownloadCreated(downloadItem) {
   if (!/^https?:/i.test(url)) return
   if (!matchRules(url, downloadItem.filename || '', downloadItem.totalBytes || 0)) return
 
-  // 先取消浏览器原生下载，再交给应用
-  let canceled = false
-  try {
-    canceled = await chrome.downloads.cancel(downloadItem.id)
-  } catch {
-    canceled = false
-  }
-  if (!canceled && !['interrupted', 'canceled', 'complete'].includes(downloadItem.state)) {
-    // 取消失败（可能已完成/过快）→ 不接管，避免重复
-  }
+  // 两阶段接管：这里不取消原生下载（确认模式下用户点"忽略"时浏览器下载要能继续），
+  // 只记录 reqId -> downloadId；应用建好任务或用户确认后再按 reqId 取消
+  const reqId = genId()
+  pendingTakeovers.set(reqId, downloadItem.id)
+  setTimeout(() => pendingTakeovers.delete(reqId), PENDING_TTL_MS)
   sendToApp({
     type: 'TAKEOVER',
-    reqId: genId(),
+    reqId,
     url,
     filename: downloadItem.filename || '',
     size: downloadItem.totalBytes || 0,
@@ -207,7 +232,9 @@ async function onDownloadCreated(downloadItem) {
     referrer: downloadItem.referrer || '',
     fromPage: downloadItem.referrer || ''
   })
-  notifyOnce('FlyDown', `已接管下载: ${downloadItem.filename || url}`)
+  if (config.mode !== 'ask') {
+    notifyOnce('FlyDown', `已接管下载: ${downloadItem.filename || url}`)
+  }
 }
 
 /* ---------------- 媒体嗅探 ---------------- */

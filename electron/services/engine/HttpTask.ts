@@ -151,6 +151,9 @@ export class HttpTask {
     this.segs = []
     this.finalizing = false
     this.logLines = []
+    // "重新下载"会让任务重新走完整生命周期：必须清掉废弃标记，
+    // 否则 finalize 会跳过落盘分支，任务在 100% 时永久卡在"下载中"
+    this.abandoned = false
   }
 
   isRunning(): boolean {
@@ -851,6 +854,13 @@ export class HttpTask {
     this.segs = []
     db.clearSegments(this.record.id)
     db.updateTaskFields(this.record.id, { segmentCount: 1, received: 0, totalSize: -1 })
+    // 转换期间可能已被暂停/取消（abortAll 置位）：保持停止状态交回控制方。
+    // 此前无条件把 running 拉回 true，暂停后 resume 时 start() 会因 running===true
+    // 直接 return，任务永久卡在"等待中"
+    if (this.abortAll) {
+      this.converting = false
+      return
+    }
     this.running = true
     this.initSegments(1, -1)
     const partPath = this.partPath()
@@ -973,6 +983,16 @@ export class HttpTask {
     this.abandoned = true
     void this.rmFile(this.partPath())
     void this.rmFile(this.record.filePath)
+  }
+
+  /**
+   * 仅清理磁盘文件、不打废弃标记（"重新下载"用）。
+   * 此前 restart 复用 removeFile()，abandoned 被永久置位后 finalize 拒绝落盘，
+   * 重新下载的任务永远无法进入完成态。
+   */
+  clearFiles() {
+    try { fs.rmSync(this.partPath(), { force: true }) } catch { /* ignore */ }
+    try { fs.rmSync(this.record.filePath, { force: true }) } catch { /* ignore */ }
   }
 
   private closeFd() {

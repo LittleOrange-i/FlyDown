@@ -91,10 +91,10 @@ function bootstrap() {
           app.quit()
         } else if (action === 'shutdown') {
           if (!st.afterDone.confirm) systemShutdown()
-          else notify('全部任务完成', '系统将在 60 秒后关机（shutdown /a 可取消）', () => systemShutdown())
+          else schedulePowerAction('系统将在 60 秒后关机（shutdown /a 可取消）', () => systemShutdown())
         } else if (action === 'sleep') {
           if (!st.afterDone.confirm) systemSleep()
-          else notify('全部任务完成', '即将睡眠', () => systemSleep())
+          else schedulePowerAction('系统将在 60 秒后睡眠', () => systemSleep())
         }
       },
       onGroupCompleted: (groupId, groupName, summary) => {
@@ -175,6 +175,27 @@ function bootstrap() {
       else showMainWindow()
     })
   })
+}
+
+/* ---------------- 完成后动作的延迟执行（可取消） ---------------- */
+
+let pendingPowerTimer: NodeJS.Timeout | null = null
+/**
+ * 确认模式下延迟 60 秒执行关机/睡眠，点击通知取消。
+ * 此前是"点击通知才执行"：不点就永远不执行，与"60 秒后关机"的提示文案不符。
+ */
+function schedulePowerAction(body: string, exec: () => void) {
+  if (pendingPowerTimer) clearTimeout(pendingPowerTimer)
+  notify('全部任务完成', `${body}，点击此通知取消`, () => {
+    if (pendingPowerTimer) {
+      clearTimeout(pendingPowerTimer)
+      pendingPowerTimer = null
+    }
+  })
+  pendingPowerTimer = setTimeout(() => {
+    pendingPowerTimer = null
+    exec()
+  }, 60_000)
 }
 
 /* ---------------- 窗口 ---------------- */
@@ -269,7 +290,9 @@ app.on('will-quit', () => {
 })
 
 app.on('window-all-closed', () => {
-  // 由 closeToTray 决定；直接隐藏而不是退出（Windows/Linux），mac 常驻
+  // mac 惯例常驻；Windows/Linux 未开启"关闭最小化到托盘"时随窗口退出，
+  // 否则关窗后应用无窗驻留，只能靠托盘找回（对不开托盘的用户等于"关不掉"）
+  if (!isMac() && !getSettings().system.closeToTray) app.quit()
 })
 
 // 全局异常兜底。注意两点：
