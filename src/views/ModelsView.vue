@@ -8,12 +8,13 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  NButton, NCheckbox, NDrawer, NDrawerContent, NEmpty, NInput, NPagination, NSelect, NSpin, useMessage
+  NButton, NCheckbox, NConfigProvider, NDrawer, NDrawerContent, NEmpty, NInput, NPagination, NSelect, NSpin, useMessage, darkTheme
 } from 'naive-ui'
 import FdIcon from '../components/FdIcon.vue'
 import MsFileRow from '../components/MsFileRow.vue'
 import type { CheckState } from '../types/ui'
 import { api } from '../api'
+import { useAppStore } from '../stores/app'
 import { useSettingsStore } from '../stores/settings'
 import { formatBytes } from '../utils/format'
 import type {
@@ -24,6 +25,18 @@ import type {
 const { t, locale } = useI18n()
 const message = useMessage()
 const settingsStore = useSettingsStore()
+const appStore = useAppStore()
+
+/** 抽屉主题：跟随应用明暗，但主色改为魔搭品牌紫（抽屉被传送出页面，CSS 变量不可达） */
+const drawerTheme = computed(() => (appStore.theme === 'dark' ? darkTheme : null))
+const drawerOverrides = {
+  common: {
+    primaryColor: '#624aff',
+    primaryColorHover: '#7a63ff',
+    primaryColorPressed: '#5038ee',
+    primaryColorSuppl: '#8275ff'
+  }
+}
 
 /* ---------------- 搜索状态 ---------------- */
 const keyword = ref('')
@@ -53,16 +66,35 @@ const TAB_ICONS: Record<FilterTab, string> = {
 }
 const ICONS = {
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z|m21 21l-4.35-4.35',
+  close: 'M6 6l12 12|M18 6 6 18',
   chevron: 'M8 10l4 4 4-4',
   download: 'M12 4v10|m8 14 4 4 4-4|M5 20h14',
-  star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8L12 3.5z',
+  heart: 'M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z',
   clock: 'M12 7v5l3 3|M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
-  model: 'M4 17l5.2-9 3.3 5.6L14.7 11l5.3 6H4z|m9.2 6.8a1.3 1.3 0 1 0 0-.01'
+  model: 'M4 17l5.2-9 3.3 5.6L14.7 11l5.3 6H4z|m9.2 6.8a1.3 1.3 0 1 0 0-.01',
+  top: 'M12 19V5|m5 12l7-7 7 7'
 }
 
 const activeTab = ref<FilterTab>('task')
 /** 面板内快速搜索（过滤当前 tab 的标签） */
 const panelQuery = ref('')
+/** 顶部大搜索框聚焦态（紫色描边） */
+const searchFocused = ref(false)
+
+/** 主列表滚动容器；滚过一屏后显示"回到顶部"按钮 */
+const mainEl = ref<HTMLElement | null>(null)
+const showBackTop = ref(false)
+function onMainScroll() {
+  showBackTop.value = (mainEl.value?.scrollTop ?? 0) > 300
+}
+function backToTop() {
+  mainEl.value?.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+function clearKeyword() {
+  keyword.value = ''
+  void search(1)
+}
 
 /* ---------------- Criterion 筛选状态（分类 → 选中值集合） ---------------- */
 const criteria = ref<Map<MsFilterCategory, Set<string>>>(new Map())
@@ -256,7 +288,6 @@ const pickedChips = computed(() => {
 })
 
 /* ---------------- 搜索 ---------------- */
-const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
 // SWR：进入页面先用上次缓存结果秒出，后台再刷新；并防竞态
 const LAST_KEY = 'fd_ms_last_search'
@@ -548,18 +579,21 @@ onMounted(() => {
         <span>{{ t('models.title') }}</span>
       </div>
       <div class="ms-search-wrap">
-        <n-input
-          v-model:value="keyword"
-          round
-          clearable
-          :placeholder="total > 0 ? t('models.searchPlaceholderN', { n: total.toLocaleString() }) : t('models.searchPlaceholder')"
-          @keyup.enter="search(1)"
-          @clear="search(1)"
-        >
-          <template #prefix>
-            <FdIcon :d="ICONS.search" :size="16" />
-          </template>
-        </n-input>
+        <div class="ms-search" :class="{ focused: searchFocused }">
+          <FdIcon class="ms-search-icon" :d="ICONS.search" :size="16" />
+          <input
+            v-model="keyword"
+            class="ms-search-input"
+            :placeholder="total > 0 ? t('models.searchPlaceholderN', { n: total.toLocaleString() }) : t('models.searchPlaceholder')"
+            @keyup.enter="search(1)"
+            @focus="searchFocused = true"
+            @blur="searchFocused = false"
+          />
+          <button v-if="keyword" class="ms-search-clear" :title="t('models.clear')" @click="clearKeyword">
+            <FdIcon :d="ICONS.close" :size="11" />
+          </button>
+          <button class="ms-search-btn" @click="search(1)">{{ t('models.search') }}</button>
+        </div>
       </div>
     </div>
 
@@ -702,7 +736,7 @@ onMounted(() => {
       </aside>
 
       <!-- 右侧：排序 + 结果统计 + 模型卡片网格 -->
-      <main class="ms-main">
+      <main ref="mainEl" class="ms-main" @scroll.passive="onMainScroll">
         <div class="ms-toolbar">
           <n-select
             class="sort-select"
@@ -718,7 +752,6 @@ onMounted(() => {
               :item-count="total"
               :page-size="pageSize"
               size="small"
-              :page-count="pages"
               @update:page="(p: number) => search(p)"
             />
           </div>
@@ -750,21 +783,22 @@ onMounted(() => {
               <span class="card-name" :title="m.id">{{ m.displayName }}</span>
               <span v-if="isNew(m.updatedAt)" class="badge-new">NEW</span>
             </div>
+            <div v-if="m.description" class="card-desc">{{ m.description }}</div>
             <div class="card-tags">
-              <span v-if="m.tasks[0]" class="task-tag" :style="{ color: taskStyle(m.tasks[0]).color }">
-                <FdIcon :d="taskStyle(m.tasks[0]).d" :size="12" />
+              <span v-if="m.tasks[0]" class="tag tag-task">
+                <FdIcon :d="taskStyle(m.tasks[0]).d" :size="12" :style="{ color: taskStyle(m.tasks[0]).color }" />
                 {{ m.tasks[0] }}
               </span>
-              <span v-if="m.paramLabel" class="chip chip-param">
+              <span v-if="m.paramLabel" class="tag tag-param">
                 <FdIcon :d="ICONS.model" :size="11" />
                 {{ m.paramLabel }}
               </span>
               <template v-if="m.libraries.length">
-                <span class="chip">{{ m.libraries[0] }}</span>
-                <span v-if="m.libraries.length > 1" class="chip">{{ t('models.moreFrameworks', { n: m.libraries.length }) }}</span>
+                <span class="tag">{{ m.libraries[0] }}</span>
+                <span v-if="m.libraries.length > 1" class="tag">{{ t('models.moreFrameworks', { n: m.libraries.length }) }}</span>
               </template>
-              <span v-if="m.license" class="chip">{{ m.license }}</span>
-              <span v-if="m.modelTypes[0]" class="chip">{{ m.modelTypes[0] }}</span>
+              <span v-if="m.license" class="tag">{{ m.license }}</span>
+              <span v-if="m.modelTypes[0]" class="tag">{{ m.modelTypes[0] }}</span>
             </div>
             <div class="card-meta">
               <span class="meta-org" :title="m.organization">
@@ -780,7 +814,7 @@ onMounted(() => {
                 {{ fmtCount(m.downloads) }}
               </span>
               <span class="meta-num" :title="t('models.likes')">
-                <FdIcon :d="ICONS.star" :size="12" />
+                <FdIcon :d="ICONS.heart" :size="12" />
                 {{ fmtCount(m.likes) }}
               </span>
             </div>
@@ -789,8 +823,14 @@ onMounted(() => {
       </main>
     </div>
 
-    <!-- 模型详情抽屉：文件树勾选下载 -->
-    <n-drawer v-model:show="drawerShow" :width="640" placement="right">
+    <!-- 回到顶部：滚过一屏后浮现（跟随品牌紫） -->
+    <button class="back-top" :class="{ show: showBackTop }" :title="t('models.backToTop')" @click="backToTop">
+      <FdIcon :d="ICONS.top" :size="16" />
+    </button>
+
+    <!-- 模型详情抽屉：文件树勾选下载（局部主题提供者：品牌紫，跟随明暗） -->
+    <n-config-provider abstract :theme="drawerTheme" :theme-overrides="drawerOverrides">
+      <n-drawer v-model:show="drawerShow" :width="640" placement="right">
       <n-drawer-content :title="current ? current.id : t('models.detailTitle')" closable>
         <div v-if="current" class="model-meta-row">
           <span>↓ {{ fmtCount(current.downloads) }} {{ t('models.downloads') }}</span>
@@ -856,19 +896,47 @@ onMounted(() => {
         </template>
       </n-drawer-content>
     </n-drawer>
+    </n-config-provider>
   </div>
 </template>
 
 <style scoped>
+/* ============ 页面级设计令牌（对齐魔搭官网：品牌紫 + 蓝紫渐变） ============ */
 .models-view {
+  position: relative;
+  --ms-primary: #624aff;
+  --ms-primary-hover: #7a63ff;
+  --ms-primary-soft: #f1edff;
+  --ms-primary-soft-2: rgba(98, 74, 255, 0.12);
+  --ms-param-bg: #eef3ff;
+  --ms-param-text: #3a71fa;
+  --ms-grad: linear-gradient(90deg, #3a71fa, #9b4bff);
+  --ms-new-bg: #00c8a8;
+  --ms-new-text: #05382f;
+  --ms-ring: rgba(98, 74, 255, 0.16);
+  --ms-card-shadow: 0 2px 6px rgba(44, 43, 71, 0.05);
+  --ms-card-shadow-hover: 0 8px 24px rgba(44, 43, 71, 0.12);
   flex: 1;
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
-/* 头部 */
+.theme-dark .models-view {
+  --ms-primary: #8275ff;
+  --ms-primary-hover: #948aff;
+  --ms-primary-soft: rgba(130, 117, 255, 0.16);
+  --ms-primary-soft-2: rgba(130, 117, 255, 0.22);
+  --ms-param-bg: rgba(58, 113, 250, 0.18);
+  --ms-param-text: #7aa5ff;
+  --ms-new-text: #04291f;
+  --ms-ring: rgba(130, 117, 255, 0.25);
+  --ms-card-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  --ms-card-shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+/* ============ 头部：标题 + 大搜索框（官网同款圆角矩形 + 渐变搜索按钮） ============ */
 .ms-header {
-  padding: 18px 24px 12px;
+  padding: 18px 24px 14px;
   display: flex;
   align-items: center;
   gap: 20px;
@@ -883,28 +951,103 @@ onMounted(() => {
   color: var(--fd-text);
   white-space: nowrap;
 }
+.ms-title :deep(svg) {
+  color: var(--ms-primary);
+}
 .ms-search-wrap {
   flex: 1;
+  max-width: 680px;
+}
+.ms-search {
   display: flex;
   align-items: center;
-  gap: 12px;
-  max-width: 640px;
+  height: 38px;
+  padding: 0 4px 0 12px;
+  gap: 8px;
+  background: var(--fd-surface);
+  border: 1px solid var(--fd-border);
+  border-radius: 10px;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
-/* 主体两栏 */
+.ms-search.focused {
+  border-color: var(--ms-primary);
+  box-shadow: 0 0 0 3px var(--ms-ring);
+}
+.ms-search-icon {
+  color: var(--fd-text-3);
+  flex-shrink: 0;
+}
+.ms-search.focused .ms-search-icon {
+  color: var(--ms-primary);
+}
+.ms-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--fd-text);
+  user-select: text;
+}
+.ms-search-input::placeholder {
+  color: var(--fd-text-3);
+}
+.ms-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--fd-hover);
+  color: var(--fd-text-3);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.ms-search-clear:hover {
+  background: var(--fd-active);
+  color: var(--ms-primary);
+}
+.ms-search-btn {
+  height: 28px;
+  padding: 0 16px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 8px;
+  background-image: var(--ms-grad);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 0.15s;
+  white-space: nowrap;
+}
+.ms-search-btn:hover {
+  filter: brightness(1.1);
+}
+.ms-search-btn:active {
+  filter: brightness(0.95);
+}
+
+/* ============ 主体两栏 ============ */
 .ms-body {
   flex: 1;
   display: flex;
   min-height: 0;
 }
 .ms-aside {
-  width: 236px;
+  width: 248px;
   flex-shrink: 0;
-  padding: 4px 12px 16px 24px;
+  padding: 4px 14px 16px 24px;
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
-/* 筛选 tab（任务/框架/其他/组织，带图标），对齐官网底部蓝线样式 */
+/* 筛选 tab（任务/框架/其他/组织），官网同款紫色下划线 */
 .aside-tabs {
   display: flex;
   border-bottom: 1px solid var(--fd-border);
@@ -918,7 +1061,7 @@ onMounted(() => {
   border: none;
   background: transparent;
   color: var(--fd-text-2);
-  font-size: 12px;
+  font-size: 12.5px;
   padding: 7px 0;
   display: inline-flex;
   align-items: center;
@@ -929,10 +1072,10 @@ onMounted(() => {
   white-space: nowrap;
 }
 .aside-tab:hover {
-  color: var(--fd-text);
+  color: var(--ms-primary);
 }
 .aside-tab.active {
-  color: var(--fd-primary);
+  color: var(--ms-primary);
   font-weight: 600;
 }
 .aside-tab.active::after {
@@ -943,7 +1086,7 @@ onMounted(() => {
   bottom: -1px;
   height: 2px;
   border-radius: 1px;
-  background: var(--fd-primary);
+  background: var(--ms-primary);
 }
 .aside-quick {
   margin-bottom: 8px;
@@ -955,6 +1098,7 @@ onMounted(() => {
   overflow-y: auto;
   padding-right: 2px;
 }
+/* 标签 chip：官网同款全圆角 pill */
 .aside-tags {
   display: flex;
   flex-wrap: wrap;
@@ -965,22 +1109,25 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border: 1px solid var(--fd-border);
+  border: 1px solid transparent;
   background: var(--fd-surface);
   color: var(--fd-text-2);
   font-size: 12px;
-  padding: 2px 8px;
-  border-radius: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
   cursor: pointer;
   transition: all 0.15s;
 }
+.theme-dark .aside-tag {
+  background: var(--fd-surface-2);
+}
 .aside-tag:hover {
-  border-color: var(--fd-primary);
-  color: var(--fd-primary);
+  border-color: var(--ms-primary);
+  color: var(--ms-primary);
 }
 .aside-tag.on {
-  background: var(--fd-primary);
-  border-color: var(--fd-primary);
+  background: var(--ms-primary);
+  border-color: var(--ms-primary);
   color: #fff;
   font-weight: 600;
 }
@@ -1011,7 +1158,7 @@ onMounted(() => {
   user-select: none;
 }
 .aside-group:hover {
-  color: var(--fd-primary);
+  color: var(--ms-primary);
 }
 .group-chevron {
   transition: transform 0.18s ease;
@@ -1042,13 +1189,16 @@ onMounted(() => {
   background: var(--fd-hover);
 }
 .org-item.on {
-  background: var(--fd-active);
-  border-color: var(--fd-primary);
+  background: var(--ms-primary-soft);
+  border-color: var(--ms-primary);
+}
+.org-item.on .org-name {
+  color: var(--ms-primary);
 }
 .org-avatar {
   width: 28px;
   height: 28px;
-  border-radius: 6px;
+  border-radius: 50%;
   object-fit: cover;
   flex-shrink: 0;
   background: var(--fd-surface-2);
@@ -1075,9 +1225,6 @@ onMounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.org-item.on .org-name {
-  color: var(--fd-primary);
-}
 .org-cnt {
   font-size: 11px;
   color: var(--fd-text-3);
@@ -1102,8 +1249,8 @@ onMounted(() => {
   line-height: 1;
 }
 .org-pager button:hover:not(:disabled) {
-  border-color: var(--fd-primary);
-  color: var(--fd-primary);
+  border-color: var(--ms-primary);
+  color: var(--ms-primary);
 }
 .org-pager button:disabled {
   opacity: 0.4;
@@ -1119,7 +1266,8 @@ onMounted(() => {
   color: var(--fd-text-3);
   line-height: 1.6;
 }
-/* 已选筛选 chips */
+
+/* ============ 已选筛选 chips（官网同款浅紫 pill） ============ */
 .picked-row {
   display: flex;
   flex-wrap: wrap;
@@ -1131,12 +1279,13 @@ onMounted(() => {
 .picked-tag {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 6px 2px 9px;
-  background: var(--fd-primary);
-  color: #fff;
+  gap: 5px;
+  padding: 3px 8px 3px 11px;
+  background: var(--ms-primary-soft);
+  color: var(--ms-primary);
   font-size: 12px;
-  border-radius: 6px;
+  font-weight: 500;
+  border-radius: 999px;
   white-space: nowrap;
 }
 .picked-x {
@@ -1144,8 +1293,9 @@ onMounted(() => {
   cursor: pointer;
   font-size: 13px;
   line-height: 1;
-  opacity: 0.75;
+  opacity: 0.65;
   padding: 0 2px;
+  transition: opacity 0.15s;
 }
 .picked-x:hover {
   opacity: 1;
@@ -1159,9 +1309,10 @@ onMounted(() => {
   padding: 2px 6px;
 }
 .picked-clear:hover {
-  color: var(--fd-primary);
+  color: var(--ms-primary);
 }
-/* 右侧列表 */
+
+/* ============ 右侧列表 ============ */
 .ms-main {
   flex: 1;
   min-width: 0;
@@ -1178,7 +1329,7 @@ onMounted(() => {
   flex-shrink: 0;
 }
 .sort-select {
-  width: 130px;
+  width: 140px;
 }
 .found-total {
   font-size: 12px;
@@ -1205,27 +1356,29 @@ onMounted(() => {
   font-size: 12px;
   color: var(--fd-text-3);
 }
-/* 模型卡片网格（还原魔搭卡片） */
+
+/* ============ 模型卡片（官网同款：白卡 + 柔和阴影 + pill 标签） ============ */
 .card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 14px;
 }
 .model-card {
   background: var(--fd-surface);
   border: 1px solid var(--fd-border);
   border-radius: 10px;
-  padding: 14px 16px;
+  padding: 16px 18px;
   cursor: pointer;
-  transition: box-shadow 0.15s, border-color 0.15s, transform 0.15s;
+  box-shadow: var(--ms-card-shadow);
+  transition: box-shadow 0.18s, border-color 0.18s, transform 0.18s;
   display: flex;
   flex-direction: column;
   gap: 9px;
 }
 .model-card:hover {
-  border-color: var(--fd-primary);
-  box-shadow: 0 4px 16px rgba(79, 124, 255, 0.12);
-  transform: translateY(-1px);
+  border-color: var(--ms-primary);
+  box-shadow: var(--ms-card-shadow-hover);
+  transform: translateY(-2px);
 }
 .card-head {
   display: flex;
@@ -1234,21 +1387,33 @@ onMounted(() => {
   min-width: 0;
 }
 .card-name {
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 600;
   color: var(--fd-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color 0.15s;
+}
+.model-card:hover .card-name {
+  color: var(--ms-primary);
 }
 .badge-new {
   font-size: 10px;
   font-weight: 700;
-  color: #fff;
-  background: linear-gradient(135deg, #f97316, #ec4899);
+  color: var(--ms-new-text);
+  background: var(--ms-new-bg);
   border-radius: 4px;
-  padding: 1px 5px;
+  padding: 1px 6px;
   flex-shrink: 0;
+}
+.card-desc {
+  font-size: 12px;
+  color: var(--fd-text-2);
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .card-tags {
   display: flex;
@@ -1256,30 +1421,26 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
 }
-.task-tag {
+/* 官网同款无边框填充 pill 标签 */
+.tag {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.chip {
-  font-size: 11px;
+  gap: 4px;
+  font-size: 11.5px;
   color: var(--fd-text-2);
   background: var(--fd-surface-2);
-  border: 1px solid var(--fd-border);
-  border-radius: 5px;
-  padding: 1px 6px;
+  border-radius: 999px;
+  padding: 2px 9px;
   white-space: nowrap;
 }
-.chip-param {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--fd-primary);
-  border-color: var(--fd-primary);
-  background: transparent;
+.tag-task {
+  color: var(--ms-primary);
+  background: var(--ms-primary-soft);
+  font-weight: 500;
+}
+.tag-param {
+  color: var(--ms-param-text);
+  background: var(--ms-param-bg);
 }
 .card-meta {
   display: flex;
@@ -1301,7 +1462,7 @@ onMounted(() => {
 .meta-avatar {
   width: 16px;
   height: 16px;
-  border-radius: 4px;
+  border-radius: 50%;
   object-fit: cover;
   flex-shrink: 0;
   background: var(--fd-surface-2);
@@ -1319,7 +1480,8 @@ onMounted(() => {
   color: var(--fd-text-2);
   white-space: nowrap;
 }
-/* 抽屉内部 */
+
+/* ============ 抽屉内部 ============ */
 .model-meta-row {
   display: flex;
   align-items: center;
@@ -1371,5 +1533,72 @@ onMounted(() => {
 .dir-hint {
   font-size: 11px;
   color: var(--fd-text-3);
+}
+
+/* ============ Naive-ui 组件的页面级紫色覆盖 ============ */
+/* 快速搜索输入框聚焦 */
+.ms-aside :deep(.n-input) {
+  --n-border-hover: var(--ms-primary);
+  --n-border-focus: var(--ms-primary);
+  --n-box-shadow-focus: 0 0 0 3px var(--ms-ring);
+}
+/* 排序下拉激活态 */
+.ms-toolbar :deep(.n-base-selection) {
+  --n-border-hover: var(--ms-primary);
+  --n-border-active: var(--ms-primary);
+  --n-box-shadow-hover: 0 0 0 3px var(--ms-ring);
+  --n-box-shadow-active: 0 0 0 3px var(--ms-ring);
+  --n-arrow-color-active: var(--ms-primary);
+}
+/* 分页器激活页 */
+.pager :deep(.n-pagination-item--active) {
+  --n-item-color-active: var(--ms-primary);
+  --n-item-border-active: 1px solid var(--ms-primary);
+  --n-item-text-color-active: #fff;
+}
+/* 抽屉主按钮：官网同款蓝紫渐变（渐变无法走主题变量，直接写字面量） */
+.drawer-footer :deep(.n-button--primary-type) {
+  background-image: linear-gradient(90deg, #3a71fa, #9b4bff);
+  border: none;
+}
+.drawer-footer :deep(.n-button--primary-type:hover) {
+  filter: brightness(1.08);
+}
+.drawer-footer :deep(.n-button--primary-type.n-button--disabled) {
+  background-image: none;
+}
+
+/* ============ 回到顶部（滚过一屏浮现） ============ */
+.back-top {
+  position: absolute;
+  right: 28px;
+  bottom: 28px;
+  width: 38px;
+  height: 38px;
+  border: none;
+  border-radius: 50%;
+  background: var(--ms-primary);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(44, 43, 71, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(10px);
+  transition: opacity 0.2s, transform 0.2s, background 0.15s;
+  z-index: 5;
+}
+.back-top.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+.back-top:hover {
+  background: var(--ms-primary-hover);
+}
+.back-top:active {
+  transform: scale(0.94);
 }
 </style>

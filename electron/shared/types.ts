@@ -160,6 +160,8 @@ export interface AppSettings {
   system: SystemSettings
   /** 魔搭社区（ModelScope）功能记忆项 */
   modelscope: ModelScopeSettings
+  /** HF-Mirror（HuggingFace 镜像）功能记忆项 */
+  hfmirror: HfMirrorSettings
   advanced: { logLevel: 'debug' | 'info' | 'warn' | 'error' }
 }
 
@@ -168,6 +170,14 @@ export interface ModelScopeSettings {
   /** 最近使用的下载主目录 */
   saveDir: string
   /** 访问令牌（私有/gated 模型需要），可留空 */
+  token: string
+}
+
+/** HF-Mirror 设置 */
+export interface HfMirrorSettings {
+  /** 最近使用的下载主目录 */
+  saveDir: string
+  /** HF 访问令牌（gated 模型需要），可留空 */
   token: string
 }
 
@@ -309,6 +319,60 @@ export interface MsOrgItem {
   modelCnt: number
 }
 
+/* ---------------- HF-Mirror（HuggingFace 镜像） ---------------- */
+
+/**
+ * HF 模型摘要（HF Hub API 字段映射，结构对齐 MsModelSummary 便于复用卡片/抽屉样式）。
+ * HF 列表接口无简介与参数量字段，故没有 description/paramLabel。
+ */
+export interface HfModelSummary {
+  /** 唯一标识 repoId：author/name */
+  id: string
+  /** 作者/组织 */
+  namespace: string
+  /** 仓库名 */
+  name: string
+  /** 卡片标题（即 repoId） */
+  displayName: string
+  /** 下载次数 */
+  downloads: number
+  /** 点赞数 */
+  likes: number
+  /** 最近更新时间（ISO） */
+  updatedAt: string
+  /** 任务标签（pipeline_tag，如 text-generation） */
+  tasks: string[]
+  /** 框架标签（library_name，如 Transformers / GGUF） */
+  libraries: string[]
+  /** 开源协议（从 tags 的 license: 前缀提取，可能为空） */
+  license: string
+  /** 作者/组织名 */
+  organization: string
+  /** 是否为 30 天内新收录 */
+  isNew?: boolean
+}
+
+/** 搜索结果（分页；HF 接口不返回总数，用 hasMore 探测下一页） */
+export interface HfSearchResult {
+  page: number
+  pageSize: number
+  models: HfModelSummary[]
+  /** true = 还有下一页 */
+  hasMore: boolean
+}
+
+/** HF 搜索排序键 */
+export type HfSortKey = 'default' | 'downloads' | 'likes' | 'updated' | 'created'
+
+/** 批量下载请求：paths 为勾选的文件相对路径列表 */
+export interface HfDownloadRequest {
+  /** 仓库 id：author/name */
+  repoId: string
+  paths: string[]
+  /** 下载主目录 */
+  saveDir: string
+}
+
 /* ---------------- 浏览器扩展 WS 协议 ---------------- */
 
 export interface WsHello {
@@ -423,6 +487,10 @@ export interface IpcChannels {
   'ms:download': { payload: MsDownloadRequest; result: { ids: string[]; skipped: string[] } }
   'ms:facets': { payload: null; result: MsFacets }
   'ms:orgs': { payload: { page?: number; pageSize?: number; keyword?: string }; result: MsOrgsResult }
+  // hfmirror（HF-Mirror，HuggingFace 镜像）
+  'hf:search': { payload: { keyword: string; page?: number; pageSize?: number; sort?: HfSortKey }; result: HfSearchResult }
+  'hf:files': { payload: { repoId: string }; result: MsRepoInfo }
+  'hf:download': { payload: HfDownloadRequest; result: { ids: string[]; skipped: string[] } }
 }
 
 /** 组织分页结果 */

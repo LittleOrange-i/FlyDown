@@ -21,6 +21,7 @@ export default {
     media: 'Media Sniffer',
     captureGroup: 'Site Capture',
     models: 'ModelScope',
+    hfmirror: 'HF Mirror',
     settings: 'Settings',
     about: 'About'
   },
@@ -151,6 +152,7 @@ export default {
   models: {
     title: 'Model Library',
     searchPlaceholder: 'Search for models by keyword',
+    search: 'Search',
     totalModels: '{n} models in total',
     tabTask: 'Task',
     tabFramework: 'Libs',
@@ -203,7 +205,22 @@ export default {
     expandAll: 'Expand All',
     collapseAll: 'Collapse All',
     openOnSite: 'Open on ModelScope',
-    backToList: 'Back to List'
+    backToList: 'Back to List',
+    backToTop: 'Back to Top'
+  },
+  hf: {
+    title: 'HF Mirror',
+    searchPlaceholder: 'Search HuggingFace models',
+    search: 'Search',
+    sortDefault: 'Trending',
+    sortDownloads: 'Most Downloads',
+    sortLikes: 'Most Likes',
+    sortUpdated: 'Recently Updated',
+    sortCreated: 'Recently Added',
+    loadedCount: '{n} models shown',
+    empty: 'No models found',
+    emptyHint: 'Try another keyword',
+    openOnSite: 'Open on HuggingFace'
   },
   settings: {
     title: 'Settings',

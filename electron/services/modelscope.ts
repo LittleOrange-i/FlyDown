@@ -345,7 +345,8 @@ export async function warmupSearch(): Promise<void> {
 
 /* ---------------- 仓库文件树 ---------------- */
 
-function buildTree(flat: any[]): { tree: MsFileNode[]; totalSize: number; fileCount: number } {
+/** 扁平文件列表 → 树（兼容 ModelScope / HF 两种字段命名；供 hfmirror 复用） */
+export function buildTree(flat: any[]): { tree: MsFileNode[]; totalSize: number; fileCount: number } {
   const root: MsFileNode[] = []
   const dirIndex = new Map<string, MsFileNode>()
   let totalSize = 0

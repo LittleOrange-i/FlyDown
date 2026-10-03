@@ -17,6 +17,7 @@ import { rebuildMenu } from './tray'
 import { systemShutdown, systemSleep } from './powerActions'
 import { extensionDir } from './paths'
 import { searchModels as msSearch, getRepoFiles as msGetRepoFiles, downloadFiles as msDownloadFiles, fetchFacets as msFetchFacets, fetchOrgs as msFetchOrgs } from './modelscope'
+import { searchModels as hfSearch, getRepoFiles as hfGetRepoFiles, downloadFiles as hfDownloadFiles } from './hfmirror'
 import { APP_VERSION } from '../shared/constants'
 import { createLogger } from './logger'
 
@@ -219,6 +220,23 @@ export function registerIpc(deps: IpcDeps) {
         groupId: opts.groupId,
         groupName: opts.groupName,
         referer: `https://www.modelscope.cn/models/${p.namespace}/${p.name}`
+      })
+    )
+    return { ids: r.ids, skipped: r.skipped }
+  })
+
+  /* ---- hfmirror（HF-Mirror，HuggingFace 镜像） ---- */
+  handle('hf:search', (p) => hfSearch(p))
+  handle('hf:files', (p) => hfGetRepoFiles(p.repoId))
+  handle('hf:download', async (p) => {
+    const r = await hfDownloadFiles(p, (opts) =>
+      deps.manager.createTasks({
+        url: opts.url,
+        filename: opts.filename,
+        saveDir: opts.saveDir,
+        groupId: opts.groupId,
+        groupName: opts.groupName,
+        referer: `https://hf-mirror.com/${p.repoId}`
       })
     )
     return { ids: r.ids, skipped: r.skipped }

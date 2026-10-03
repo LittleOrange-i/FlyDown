@@ -71,6 +71,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     clipboardMonitor: true
   },
   modelscope: { saveDir: '', token: '' },
+  hfmirror: { saveDir: '', token: '' },
   advanced: { logLevel: 'info' }
 }
 
@@ -107,7 +108,8 @@ export const INVOKE_CHANNELS = [
   'app:info', 'app:quit', 'app:window', 'app:powerAction',
   'media:list', 'media:clear', 'media:download',
   'capture:status', 'capture:confirm',
-  'ms:search', 'ms:files', 'ms:download', 'ms:facets', 'ms:orgs'
+  'ms:search', 'ms:files', 'ms:download', 'ms:facets', 'ms:orgs',
+  'hf:search', 'hf:files', 'hf:download'
 ] as const
 
 /** 主进程允许推送的事件通道（preload 白名单） */

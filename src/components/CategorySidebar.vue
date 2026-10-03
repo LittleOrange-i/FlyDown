@@ -35,6 +35,7 @@ const ICONS = {
   media: 'M15 10l5-3v10l-5-3|m15 10H4a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-7z',
   capture: 'M6.3 10a5.7 5.7 0 1 1 11.4 0|m6.3 10h11.4|M6.3 10a5.7 5.7 0 0 0 11.4 0|M12 4.3v11.4|M8 20h8|m12 15.7V20',
   models: 'M4 17l5.2-9 3.3 5.6L14.7 11l5.3 6H4z|m9.2 6.8a1.3 1.3 0 1 0 0-.01',
+  hf: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|m9 10v.01|m15 10v.01|M8.5 14a4.5 4.5 0 0 0 7 0',
   settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|m19.4 12a7.4 7.4 0 0 0-.1-1.2l2-1.5-2-3.5-2.4 1a7.5 7.5 0 0 0-2-1.2L14.5 3h-5L9 5.6a7.5 7.5 0 0 0-2 1.2l-2.4-1-2 3.5 2 1.5a7.4 7.4 0 0 0 0 2.4l-2 1.5 2 3.5 2.4-1a7.5 7.5 0 0 0 2 1.2L9.5 21h5l.4-2.6a7.5 7.5 0 0 0 2-1.2l2.4 1 2-3.5-2-1.5c.07-.4.1-.8.1-1.2z',
   about: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|m12 8v.01|M12 11v6',
   chevron: 'M8 10l4 4 4-4'
@@ -58,10 +59,11 @@ const categoryNav = computed<NavItem[]>(() => {
   }))
 })
 
-/* 站点抓取分组：父项可展开，子项为各站点抓取功能（魔搭社区等） */
+/* 站点抓取分组：父项可展开，子项为各站点抓取功能（魔搭社区、HF 镜像等） */
 const captureExpanded = ref(true)
 const captureChildren = computed<NavItem[]>(() => [
-  { key: 'models', label: t('nav.models'), d: ICONS.models, to: '/models' }
+  { key: 'models', label: t('nav.models'), d: ICONS.models, to: '/models' },
+  { key: 'hfmirror', label: t('nav.hfmirror'), d: ICONS.hf, to: '/hf-mirror' }
 ])
 
 const mainNav = computed<NavItem[]>(() => [
@@ -156,7 +158,7 @@ function isCaptureParentActive(): boolean {
             v-for="item in captureChildren"
             :key="item.key"
             class="side-item side-child"
-            :class="{ active: isActive(item) }"
+            :class="{ active: isActive(item), 'accent-ms': item.key === 'models', 'accent-hf': item.key === 'hfmirror' }"
             :tabindex="captureExpanded ? 0 : -1"
             @click="clickMain(item)"
           >
@@ -230,6 +232,24 @@ function isCaptureParentActive(): boolean {
   color: var(--fd-primary);
   font-weight: 600;
 }
+/* 魔搭社区入口：跟随页面品牌紫（对齐官网主色） */
+.side-item.accent-ms.active {
+  background: rgba(98, 74, 255, 0.1);
+  color: #624aff;
+}
+.theme-dark .side-item.accent-ms.active {
+  background: rgba(130, 117, 255, 0.15);
+  color: #8275ff;
+}
+/* HF 镜像入口：跟随 HuggingFace 品牌琥珀黄 */
+.side-item.accent-hf.active {
+  background: rgba(245, 158, 11, 0.12);
+  color: #d97706;
+}
+.theme-dark .side-item.accent-hf.active {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fbbf24;
+}
 /* 站点抓取父项：分组开关，不着色高亮，仅弱化文字 */
 .side-parent {
   color: var(--fd-text-3);
@@ -270,9 +290,11 @@ function isCaptureParentActive(): boolean {
 }
 .side-chevron {
   transition: transform 0.18s ease;
+  /* 收起时朝右（点击向下游展开），展开后朝下指向子项，避免"向上展开"的误导 */
+  transform: rotate(-90deg);
 }
 .side-chevron.open {
-  transform: rotate(180deg);
+  transform: rotate(0deg);
 }
 .side-label {
   flex: 1;

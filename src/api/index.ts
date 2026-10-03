@@ -1,8 +1,8 @@
 /** IPC 类型化封装 */
 import type {
-  AppSettings, CreateTaskOptions, DeepPartial, IpcChannels, MediaItem, MsDownloadRequest,
-  MsFacets, MsRepoInfo, MsSearchResult, MsSortKey, PushChannel,
-  PushEvents, TaskListFilter, TaskRecord, TaskProgress
+  AppSettings, CreateTaskOptions, DeepPartial, HfDownloadRequest, HfSearchResult, HfSortKey,
+  IpcChannels, MediaItem, MsDownloadRequest, MsFacets, MsRepoInfo, MsSearchResult, MsSortKey,
+  PushChannel, PushEvents, TaskListFilter, TaskRecord, TaskProgress
 } from '../../electron/shared/types'
 
 type Bridge = Window['flydown']
@@ -66,6 +66,12 @@ export const api = {
   msFacets: () => b.invoke('ms:facets', null) as Promise<MsFacets>,
   msOrgs: (payload: { page?: number; pageSize?: number; keyword?: string }) =>
     b.invoke('ms:orgs', payload) as Promise<import('../../electron/shared/types').MsOrgsResult>,
+  // hfmirror（HF-Mirror，HuggingFace 镜像）
+  hfSearch: (payload: { keyword: string; page?: number; pageSize?: number; sort?: HfSortKey }) =>
+    b.invoke('hf:search', payload) as Promise<HfSearchResult>,
+  hfFiles: (repoId: string) => b.invoke('hf:files', { repoId }) as Promise<MsRepoInfo>,
+  hfDownload: (payload: HfDownloadRequest) =>
+    b.invoke('hf:download', payload) as Promise<{ ids: string[]; skipped: string[] }>,
   // push 订阅
   on: <K extends PushChannel>(channel: K, cb: (payload: PushEvents[K]) => void) => b.on(channel, cb as never)
 }

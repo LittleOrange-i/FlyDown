@@ -21,6 +21,7 @@ export default {
     media: '媒体嗅探',
     captureGroup: '站点抓取',
     models: '魔搭社区',
+    hfmirror: 'HF 镜像',
     settings: '设置',
     about: '关于'
   },
@@ -151,6 +152,7 @@ export default {
   models: {
     title: '模型库',
     searchPlaceholder: '输入关键词 搜索您想要的模型',
+    search: '搜索',
     totalModels: '共 {n} 个模型',
     tabTask: '任务',
     tabFramework: '框架',
@@ -203,7 +205,22 @@ export default {
     expandAll: '全部展开',
     collapseAll: '全部收起',
     openOnSite: '在魔搭打开',
-    backToList: '返回列表'
+    backToList: '返回列表',
+    backToTop: '回到顶部'
+  },
+  hf: {
+    title: 'HF 镜像',
+    searchPlaceholder: '搜索 HuggingFace 模型',
+    search: '搜索',
+    sortDefault: '热门',
+    sortDownloads: '下载最多',
+    sortLikes: '收藏最多',
+    sortUpdated: '最近更新',
+    sortCreated: '最新收录',
+    loadedCount: '已显示 {n} 个模型',
+    empty: '没有找到相关模型',
+    emptyHint: '换个关键词试试',
+    openOnSite: '在 HuggingFace 打开'
   },
   settings: {
     title: '设置',
