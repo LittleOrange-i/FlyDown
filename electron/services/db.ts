@@ -91,6 +91,15 @@ export function initDb(userDataDir: string) {
     CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
     CREATE INDEX IF NOT EXISTS idx_tasks_group ON tasks(group_id);
   `)
+
+  // 旧版本站点抓取（魔搭 / HF 镜像）批量下载未显式指定分类，历史记录被按扩展名猜成了 other。
+  // group_id 仅由这两个站点的批量下载写入，启动时一次性纠正为大模型分类（幂等）。
+  try {
+    const fixed = db.prepare(`UPDATE tasks SET category = 'model' WHERE group_id IS NOT NULL AND category <> 'model'`).run()
+    if (fixed.changes > 0) log.info(`db migrated: ${fixed.changes} grouped tasks -> model category`)
+  } catch (e) {
+    log.warn('migrate model category failed:', e)
+  }
 }
 
 export function closeDb() {
