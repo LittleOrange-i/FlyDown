@@ -36,8 +36,11 @@ async function hfFetch(path: string, opts: HfFetchOptions = {}): Promise<any> {
     'User-Agent': DEFAULT_UA,
     Accept: 'application/json'
   }
-  // HF 网关对 Bearer 透传：gated 模型的文件树/直链需要
-  if (token) headers['Authorization'] = `Bearer ${token}`
+  // 登录后 token 为 Cookie 字符串；手动填入的 Bearer token 也兼容
+  if (token) {
+    if (token.includes('=')) headers['Cookie'] = token
+    else headers['Authorization'] = `Bearer ${token}`
+  }
 
   const url = new URL(path)
   if (opts.query) {
@@ -128,6 +131,7 @@ function parseModel(raw: any): HfModelSummary | null {
   const library = str(raw.library_name)
   const updatedAt = str(raw.lastModified) || str(raw.createdAt)
 
+  const gatedRaw = str(raw.gated)
   return {
     id,
     namespace,
@@ -140,7 +144,8 @@ function parseModel(raw: any): HfModelSummary | null {
     libraries: library ? [libLabel(library)] : [],
     license,
     organization: namespace,
-    isNew: isNewAt(str(raw.createdAt))
+    isNew: isNewAt(str(raw.createdAt)),
+    gated: gatedRaw === 'auto' || gatedRaw === 'manual' ? gatedRaw : false
   }
 }
 
@@ -187,7 +192,11 @@ export async function getRepoFiles(repoId: string): Promise<MsRepoInfo> {
   const cached = cacheGet(filesCache, repoId, FILES_TTL)
   if (cached) return cached
 
-  const json = await hfFetch(TREE_API(repoId), { query: { recursive: 'true' } })
+  const [json, meta] = await Promise.all([
+    hfFetch(TREE_API(repoId), { query: { recursive: 'true' } }),
+    // 仓库元信息：用于识别 Gated 受限仓库（文件树接口不返回该状态）
+    hfFetch(`${BASE}/api/models/${repoId}`).catch(() => null)
+  ])
   const flat: any[] = Array.isArray(json) ? json : []
   if (!flat.length) throw new Error('仓库为空或无文件列表权限')
   // HF tree 项 {type:'file'|'directory', path, size, lfs?} → 归一成 buildTree 兼容形状；
@@ -200,12 +209,14 @@ export async function getRepoFiles(repoId: string): Promise<MsRepoInfo> {
   }))
   const { tree, totalSize, fileCount } = buildTree(normalized)
   const slash = repoId.indexOf('/')
+  const gatedRaw = str(meta?.gated)
   const info: MsRepoInfo = {
     namespace: repoId.slice(0, slash),
     name: repoId.slice(slash + 1),
     totalSize,
     fileCount,
-    files: tree
+    files: tree,
+    gated: gatedRaw === 'auto' || gatedRaw === 'manual' ? gatedRaw : false
   }
   filesCache.set(repoId, { data: info, at: Date.now() })
   return info

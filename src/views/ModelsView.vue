@@ -17,6 +17,7 @@ import { api } from '../api'
 import { useAppStore } from '../stores/app'
 import { useSettingsStore } from '../stores/settings'
 import { formatBytes } from '../utils/format'
+import { defaultCategoryDir } from '../../electron/shared/constants'
 import type {
   MsAggregations, MsAggItem, MsCriterion, MsFacetTag, MsFileNode, MsFilterCategory,
   MsModelSummary, MsOrgItem, MsRepoInfo, MsSortKey
@@ -396,9 +397,9 @@ async function openDrawer(model: MsModelSummary) {
   repo.value = null
   selected.value = new Set()
   expanded.value = new Set()
-  // 主目录：优先用上次记忆，否则默认下载目录
+  // 统一的大模型目录：两个站点共用，未配置时落到「默认目录/大模型」
   const st = await api.getSettings()
-  saveDir.value = st.modelscope?.saveDir || st.storage.defaultDir
+  saveDir.value = st.storage.categoryDirs.model || defaultCategoryDir('model', st.storage.defaultDir)
   try {
     const info = await api.msFiles(model.namespace, model.name)
     repo.value = info
@@ -480,6 +481,26 @@ function toggleExpand(path: string) {
   expanded.value = new Set(expanded.value)
 }
 
+/** 展开全部目录 */
+function expandAll() {
+  const out = new Set<string>()
+  const walk = (nodes: MsFileNode[]) => {
+    for (const n of nodes) {
+      if (n.type === 'dir') {
+        out.add(n.path)
+        walk(n.children ?? [])
+      }
+    }
+  }
+  if (repo.value) walk(repo.value.files)
+  expanded.value = out
+}
+
+/** 收起全部目录 */
+function collapseAll() {
+  expanded.value = new Set()
+}
+
 function selectAll() {
   selected.value = new Set(allFilePaths.value)
 }
@@ -511,8 +532,8 @@ async function pickSaveDir() {
   const dir = await api.pickDir(saveDir.value)
   if (dir) {
     saveDir.value = dir
-    // 记住本次主目录，下次打开默认填入
-    void settingsStore.update({ modelscope: { saveDir: dir } })
+    // 大模型目录两个站点共用，改一次即全局生效
+    void settingsStore.update({ storage: { categoryDirs: { model: dir } } })
   }
 }
 
@@ -856,7 +877,11 @@ onMounted(() => {
                 {{ t('models.selectAll') }}
               </n-checkbox>
             </div>
-            <span class="files-summary">{{ t('models.selectedSummary', { count: selectedCount, size: formatBytes(selectedSize) }) }}</span>
+            <div class="files-toolbar-right">
+              <n-button size="tiny" quaternary @click="expandAll">{{ t('models.expandAll') }}</n-button>
+              <n-button size="tiny" quaternary @click="collapseAll">{{ t('models.collapseAll') }}</n-button>
+              <span class="files-summary">{{ t('models.selectedSummary', { count: selectedCount, size: formatBytes(selectedSize) }) }}</span>
+            </div>
           </div>
 
           <div class="files-tree">
@@ -1506,6 +1531,11 @@ onMounted(() => {
 .files-summary {
   font-size: 12px;
   color: var(--fd-text-2);
+}
+.files-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 .files-tree {
   border: 1px solid var(--fd-border);

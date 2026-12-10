@@ -32,6 +32,11 @@ const state = computed<CheckState>(() => props.states.get(props.node.path) ?? 'o
 function onCheck(checked: boolean) {
   emit('toggle-check', props.node, checked)
 }
+
+/** 点击文件名等同于点击复选框（部分选中时视为全选） */
+function onNameClick() {
+  emit('toggle-check', props.node, state.value !== 'on')
+}
 </script>
 
 <template>
@@ -47,7 +52,7 @@ function onCheck(checked: boolean) {
       @update:checked="onCheck"
     />
     <FdIcon :d="isDir ? 'M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6z' : 'M7 3h7l5 5v13H7V3z|m14 3v5h5'" :size="15" />
-    <span class="name" :title="node.path">{{ node.name }}</span>
+    <span class="name" :title="node.path" @click="onNameClick">{{ node.name }}</span>
     <span v-if="!isDir" class="size">{{ node.size > 0 ? formatSize(node.size) : '' }}</span>
   </div>
   <template v-if="isDir && isOpen">
@@ -97,6 +102,8 @@ function onCheck(checked: boolean) {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fd-text);
+  cursor: pointer;
+  user-select: none;
 }
 .size {
   font-size: 12px;

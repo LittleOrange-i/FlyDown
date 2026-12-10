@@ -31,6 +31,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   storage: {
     defaultDir: '', // 运行时回退到 系统下载目录
     categoryDirs: {
+      model: '',
       video: '',
       audio: '',
       document: '',
@@ -70,13 +71,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
     language: 'zh-CN',
     clipboardMonitor: true
   },
-  modelscope: { saveDir: '', token: '' },
-  hfmirror: { saveDir: '', token: '' },
+  modelscope: { token: '' },
+  hfmirror: { token: '' },
   advanced: { logLevel: 'info' }
 }
 
-/** 扩展名 → 分类 */
+/** 扩展名 → 分类（model 不参与扩展名猜测：仅站点抓取显式指定） */
 export const CATEGORY_EXTS: Record<CategoryKey, string[]> = {
+  model: [],
   video: ['mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v', 'ts', 'mpg', 'mpeg', '3gp', 'rmvb', 'vob', 'm3u8'],
   audio: ['mp3', 'flac', 'wav', 'aac', 'ogg', 'm4a', 'wma', 'ape', 'opus'],
   document: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'epub', 'mobi', 'md', 'csv', 'chm'],
@@ -86,7 +88,18 @@ export const CATEGORY_EXTS: Record<CategoryKey, string[]> = {
   other: []
 }
 
+/** 扩展名猜测顺序：不包含 model，保证普通下载/后续新增站点不会被归入大模型 */
 export const CATEGORY_ORDER: CategoryKey[] = ['video', 'audio', 'document', 'image', 'archive', 'program', 'other']
+
+/** 大模型分类的默认子目录名（仅魔搭社区 / HF 镜像使用） */
+export const MODEL_CATEGORY_DIR_NAME = '大模型'
+
+/** 分类的实际默认目录：大模型单独放到「默认目录/大模型」，其余直接用默认目录 */
+export function defaultCategoryDir(category: CategoryKey, defaultDir: string): string {
+  if (category !== 'model' || !defaultDir) return defaultDir
+  const sep = defaultDir.includes('\\') ? '\\' : '/'
+  return `${defaultDir.replace(/[\\/]+$/, '')}${sep}${MODEL_CATEGORY_DIR_NAME}`
+}
 
 export function extCategory(filename: string): CategoryKey {
   const m = /\.([a-z0-9]+)$/i.exec(filename.trim())
@@ -109,7 +122,7 @@ export const INVOKE_CHANNELS = [
   'media:list', 'media:clear', 'media:download',
   'capture:status', 'capture:confirm',
   'ms:search', 'ms:files', 'ms:download', 'ms:facets', 'ms:orgs',
-  'hf:search', 'hf:files', 'hf:download'
+  'hf:search', 'hf:files', 'hf:download', 'hf:login'
 ] as const
 
 /** 主进程允许推送的事件通道（preload 白名单） */

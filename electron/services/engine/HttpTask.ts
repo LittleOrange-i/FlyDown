@@ -27,7 +27,7 @@ import * as http from 'node:http'
 import * as https from 'node:https'
 import { join } from 'node:path'
 import type { TaskRecord, SegmentSnapshot, TaskStatus } from '../../shared/types'
-import { httpRequest, probeUrl } from './probe'
+import { httpRequest, probeUrl, httpErrorMessage } from './probe'
 import { buildProxyAgent } from './probe'
 import { TokenBucket, sleep } from './TokenBucket'
 import { Speedometer } from './speed'
@@ -280,6 +280,7 @@ export class HttpTask {
         ua: this.record.ua || st.download.userAgent,
         referer: this.record.referer,
         cookies: this.record.cookies,
+        authHeader: this.record.authHeader,
         proxy,
         timeoutSec: st.download.timeoutSec,
         signal: this.probeAc?.signal
@@ -669,7 +670,7 @@ export class HttpTask {
     try {
       const p = await probeUrl(this.record.url, {
         ua: this.record.ua || st.download.userAgent,
-        referer: this.record.referer, cookies: this.record.cookies,
+        referer: this.record.referer, cookies: this.record.cookies, authHeader: this.record.authHeader,
         proxy: st.proxy.mode === 'manual' ? st.proxy : null,
         timeoutSec: Math.min(st.download.timeoutSec, 15),
         signal: this.probeAc?.signal
@@ -693,6 +694,7 @@ export class HttpTask {
     }
     if (this.record.referer) headers.referer = this.record.referer
     if (this.record.cookies) headers.cookie = this.record.cookies
+    if (this.record.authHeader) headers['Authorization'] = this.record.authHeader
     const expectRange = seg.end >= 0 || offset > 0
     if (expectRange) {
       headers.range = seg.end >= 0 ? `bytes=${offset}-${seg.end}` : `bytes=${offset}-`
@@ -722,12 +724,14 @@ export class HttpTask {
       throw new RangeNotSatisfiableError()
     }
     if (expectRange && r.status !== 206 && r.status !== 200) {
+      const msg = httpErrorMessage(r.status, r.headers)
       r.res.destroy()
-      throw new HttpStatusError(r.status, `HTTP ${r.status} ${r.status === 403 ? '(403 可能需要 Referer/Cookie)' : r.status === 429 ? '(429 请求过于频繁)' : ''}`)
+      throw new HttpStatusError(r.status, msg)
     }
     if (!expectRange && r.status !== 200) {
+      const msg = httpErrorMessage(r.status, r.headers)
       r.res.destroy()
-      throw new HttpStatusError(r.status, `HTTP ${r.status}`)
+      throw new HttpStatusError(r.status, msg)
     }
     if (r.status === 200 && expectRange && offset === 0 && seg.end >= 0) {
       // 服务器对 0-x 的 Range 返回完整 200 → 不支持 Range

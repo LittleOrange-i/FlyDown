@@ -72,6 +72,7 @@ export const api = {
   hfFiles: (repoId: string) => b.invoke('hf:files', { repoId }) as Promise<MsRepoInfo>,
   hfDownload: (payload: HfDownloadRequest) =>
     b.invoke('hf:download', payload) as Promise<{ ids: string[]; skipped: string[] }>,
+  hfLogin: () => b.invoke('hf:login', null) as Promise<{ token: string } | null>,
   // push 订阅
   on: <K extends PushChannel>(channel: K, cb: (payload: PushEvents[K]) => void) => b.on(channel, cb as never)
 }

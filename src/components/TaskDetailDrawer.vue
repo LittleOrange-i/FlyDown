@@ -55,7 +55,7 @@ async function copyAllLogs() {
 }
 
 const catNames: Record<string, string> = {
-  video: '视频', audio: '音乐', document: '文档', image: '图片', archive: '压缩包', program: '程序', other: '其他'
+  model: '大模型', video: '视频', audio: '音乐', document: '文档', image: '图片', archive: '压缩包', program: '程序', other: '其他'
 }
 
 const segColor = (i: number) => {

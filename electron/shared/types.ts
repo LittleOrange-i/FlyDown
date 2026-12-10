@@ -16,8 +16,13 @@ export type TaskKind = 'http' | 'ftp' | 'hls'
 
 export type Priority = 0 | 1 | 2 // 0=高 1=中 2=低
 
+/**
+ * 下载分类。
+ * model（大模型）仅供站点抓取（魔搭社区 / HF 镜像）批量下载显式指定，
+ * 扩展名猜测不会归入该分类，后续新增站点也不会默认落到这里。
+ */
 export type CategoryKey =
-  | 'video' | 'audio' | 'document' | 'image' | 'archive' | 'program' | 'other'
+  | 'model' | 'video' | 'audio' | 'document' | 'image' | 'archive' | 'program' | 'other'
 
 /** 任务完整记录（与 DB 行对应） */
 export interface TaskRecord {
@@ -38,6 +43,7 @@ export interface TaskRecord {
   ua: string
   referer: string
   cookies: string
+  authHeader: string
   etag: string
   lastModified: string
   error: string
@@ -103,7 +109,8 @@ export interface DownloadSettings {
 
 export interface StorageSettings {
   defaultDir: string
-  categoryDirs: Record<CategoryKey, string>  // 空字符串 = 使用 defaultDir
+  /** 空字符串 = 使用 defaultDir（model 分类回落为 defaultDir/大模型） */
+  categoryDirs: Record<CategoryKey, string>
   diskThresholdMB: number    // 剩余空间低于此值暂停并告警
 }
 
@@ -167,16 +174,12 @@ export interface AppSettings {
 
 /** 魔搭社区设置 */
 export interface ModelScopeSettings {
-  /** 最近使用的下载主目录 */
-  saveDir: string
   /** 访问令牌（私有/gated 模型需要），可留空 */
   token: string
 }
 
 /** HF-Mirror 设置 */
 export interface HfMirrorSettings {
-  /** 最近使用的下载主目录 */
-  saveDir: string
   /** HF 访问令牌（gated 模型需要），可留空 */
   token: string
 }
@@ -272,6 +275,8 @@ export interface MsRepoInfo {
   /** 文件总数（不含目录） */
   fileCount: number
   files: MsFileNode[]
+  /** HF 仓库的 Gated 状态（魔搭侧不使用）：auto=同意协议即通过，manual=作者审核 */
+  gated?: 'auto' | 'manual' | false
 }
 
 /** 批量下载请求：paths 为勾选的文件相对路径列表 */
@@ -350,6 +355,8 @@ export interface HfModelSummary {
   organization: string
   /** 是否为 30 天内新收录 */
   isNew?: boolean
+  /** 受限（Gated）状态：auto=同意协议即通过，manual=作者审核 */
+  gated?: 'auto' | 'manual' | false
 }
 
 /** 搜索结果（分页；HF 接口不返回总数，用 hasMore 探测下一页） */
@@ -491,6 +498,7 @@ export interface IpcChannels {
   'hf:search': { payload: { keyword: string; page?: number; pageSize?: number; sort?: HfSortKey }; result: HfSearchResult }
   'hf:files': { payload: { repoId: string }; result: MsRepoInfo }
   'hf:download': { payload: HfDownloadRequest; result: { ids: string[]; skipped: string[] } }
+  'hf:login': { payload: null; result: { token: string } | null }
 }
 
 /** 组织分页结果 */
@@ -535,6 +543,7 @@ export interface CreateTaskOptions {
   startNow?: boolean         // 默认 true
   referer?: string
   cookies?: string
+  authHeader?: string        // 自定义认证头（如 Authorization: Bearer xxx）
   ua?: string
   /** 分组 ID：站点抓取批量下载时传入，使多个子任务聚合为一组 */
   groupId?: string

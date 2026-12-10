@@ -11,6 +11,7 @@ import { useSliderWheel } from '../utils/sliderWheel'
 import { useSettingsStore } from '../stores/settings'
 import { useAppStore } from '../stores/app'
 import { api } from '../api'
+import { defaultCategoryDir } from '../../electron/shared/constants'
 import type { AppSettings, DeepPartial, SpeedSchedule } from '../../electron/shared/types'
 
 const { t } = useI18n()
@@ -71,7 +72,9 @@ async function pickDefaultDir() {
   if (dir) patch({ storage: { defaultDir: dir } })
 }
 async function pickCategoryDir(cat: string) {
-  const dir = await api.pickDir(s.value?.storage.categoryDirs[cat as never])
+  const cur = s.value?.storage.categoryDirs[cat as never]
+  const fallback = cat === 'model' ? defaultCategoryDir('model', s.value?.storage.defaultDir ?? '') : s.value?.storage.defaultDir
+  const dir = await api.pickDir(cur || fallback)
   if (dir) {
     const dirs = { ...s.value!.storage.categoryDirs, [cat]: dir }
     patch({ storage: { categoryDirs: dirs } })
@@ -327,10 +330,10 @@ async function importSettingsFile(e: Event) {
         </n-card>
         <n-card :title="t('settings.storage.categoryDirs')" size="small" style="margin-top: 12px">
           <div class="cat-dirs">
-            <div v-for="(cat, i) in ['video', 'audio', 'document', 'image', 'archive', 'program', 'other']" :key="cat" class="cat-row">
+            <div v-for="cat in ['model', 'video', 'audio', 'document', 'image', 'archive', 'program', 'other']" :key="cat" class="cat-row">
               <span class="cat-name">{{ $t(`nav.${cat}`) }}</span>
               <n-input :value="s.storage.categoryDirs[cat as never] || ''" readonly size="small" class="fd-selectable"
-                :placeholder="s.storage.defaultDir" />
+                :placeholder="cat === 'model' ? defaultCategoryDir('model', s.storage.defaultDir) : s.storage.defaultDir" />
               <n-button size="small" @click="pickCategoryDir(cat)">{{ t('settings.storage.pick') }}</n-button>
               <n-button v-if="s.storage.categoryDirs[cat as never]" size="small" quaternary @click="clearCategoryDir(cat)">✕</n-button>
             </div>

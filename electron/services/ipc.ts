@@ -217,6 +217,7 @@ export function registerIpc(deps: IpcDeps) {
         url: opts.url,
         filename: opts.filename,
         saveDir: opts.saveDir,
+        category: 'model',
         groupId: opts.groupId,
         groupName: opts.groupName,
         referer: `https://www.modelscope.cn/models/${p.namespace}/${p.name}`
@@ -229,17 +230,54 @@ export function registerIpc(deps: IpcDeps) {
   handle('hf:search', (p) => hfSearch(p))
   handle('hf:files', (p) => hfGetRepoFiles(p.repoId))
   handle('hf:download', async (p) => {
+    const token = getSettings().hfmirror?.token?.trim() ?? ''
+    // 登录抓取的 Cookie 串（含 '='）只走 Cookie；手动填入的 Access Token 只走 Authorization。
+    // 两者混用会把 Cookie 串当成 Authorization 值发出去，服务端会按"未登录"处理（匿名 403）
+    const isCookie = token.includes('=')
+    const authHeader = token && !isCookie ? `Bearer ${token}` : undefined
+    const cookies = token && isCookie ? token : undefined
     const r = await hfDownloadFiles(p, (opts) =>
       deps.manager.createTasks({
         url: opts.url,
         filename: opts.filename,
         saveDir: opts.saveDir,
+        category: 'model',
         groupId: opts.groupId,
         groupName: opts.groupName,
-        referer: `https://hf-mirror.com/${p.repoId}`
+        referer: `https://hf-mirror.com/${p.repoId}`,
+        authHeader,
+        cookies
       })
     )
     return { ids: r.ids, skipped: r.skipped }
+  })
+  handle('hf:login', async () => {
+    const win = deps.getWindow()
+    if (!win) return null
+    const loginWin = new BrowserWindow({
+      width: 480,
+      height: 640,
+      title: 'HuggingFace 登录',
+      parent: win,
+      modal: false,
+      webPreferences: { sandbox: true }
+    })
+    // hf-mirror.com 不支持网页登录，需前往源站 huggingface.co 获取 token
+    const loginUrl = 'https://huggingface.co/login'
+    await loginWin.loadURL(loginUrl)
+    let resolved = false
+    // 登录成功后跳转至 token 管理页面，方便用户直接复制 token
+    loginWin.webContents.on('did-navigate', (_e, url) => {
+      if (resolved) return
+      if (!url.includes('/login') && !url.includes('/signup')) {
+        resolved = true
+        void loginWin.loadURL('https://huggingface.co/settings/tokens')
+      }
+    })
+    loginWin.on('closed', () => {
+      resolved = true
+    })
+    return null
   })
 
   // powerMonitor: 唤醒后重试网络类失败任务（轻量策略：仅记录）

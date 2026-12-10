@@ -26,6 +26,7 @@ const ICONS = {
   wait: 'M12 7v5l3 3|M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
   check: 'M4 12l5 5L20 7',
   error: 'M12 8v5|M12 16v.01|M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
+  model: 'M9 3v2|M15 3v2|M9 19v2|M15 19v2|M3 9h2|M3 15h2|M19 9h2|M19 15h2|M6 6h12v12H6z|M10 10h4v4h-4z',
   video: 'M4 6h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z|m16 10 5-3v10l-5-3',
   audio: 'M9 18V6l10-2v12|M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0z|m19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
   document: 'M7 3h7l5 5v13H7V3z|m14 3v5h5',
@@ -50,7 +51,7 @@ const statusNav = computed<NavItem[]>(() => [
 ])
 
 const categoryNav = computed<NavItem[]>(() => {
-  const cats: CategoryKey[] = ['video', 'audio', 'document', 'image', 'archive', 'program', 'other']
+  const cats: CategoryKey[] = ['model', 'video', 'audio', 'document', 'image', 'archive', 'program', 'other']
   return cats.map((c) => ({
     key: `cat-${c}`,
     label: t(`nav.${c}`),

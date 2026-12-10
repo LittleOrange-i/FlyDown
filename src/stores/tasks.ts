@@ -125,7 +125,7 @@ export const useTasksStore = defineStore('tasks', {
         completed: 0,
         failed: 0,
         canceled: 0,
-        video: 0, audio: 0, document: 0, image: 0, archive: 0, program: 0, other: 0
+        model: 0, video: 0, audio: 0, document: 0, image: 0, archive: 0, program: 0, other: 0
       }
       for (const t of state.records) {
         c[t.status] = (c[t.status] ?? 0) + 1

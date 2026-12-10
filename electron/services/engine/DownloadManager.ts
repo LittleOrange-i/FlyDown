@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs'
 import type {
   CreateTaskOptions, TaskRecord, TaskProgress, Priority, TaskKind, CategoryKey
 } from '../../shared/types'
-import { extCategory } from '../../shared/constants'
+import { extCategory, defaultCategoryDir } from '../../shared/constants'
 import * as db from '../db'
 import { getSettings } from '../settings'
 import { TokenBucket } from './TokenBucket'
@@ -263,8 +263,8 @@ export class DownloadManager {
       const isUserNamed = !!(opts.filename && urls.length === 1)
       let filename = sanitizeFilename(isUserNamed ? opts.filename! : guessed)
       const category: CategoryKey = opts.category ?? extCategory(filename)
-      const categoryDir = st.storage.categoryDirs[category]
-      const savePath = opts.saveDir || (categoryDir ? categoryDir : st.storage.defaultDir)
+      const categoryDir = st.storage.categoryDirs[category] || defaultCategoryDir(category, st.storage.defaultDir)
+      const savePath = opts.saveDir || categoryDir || st.storage.defaultDir
       // 同目录同名文件已被未完成任务占用时自动加序号，避免多个任务并发写同一个 .part 造成数据交叉污染
       filename = this.avoidPathConflict(savePath, filename)
       const kind: TaskKind = resolveTaskKind(url)
@@ -286,6 +286,7 @@ export class DownloadManager {
         ua: opts.ua ?? '',
         referer: opts.referer ?? '',
         cookies: opts.cookies ?? '',
+        authHeader: opts.authHeader ?? '',
         etag: '',
         lastModified: '',
         error: '',

@@ -19,6 +19,7 @@ const dialog = useDialog()
 const message = useMessage()
 
 const catColors: Record<string, string> = {
+  model: '#0ea5e9',
   video: '#8b5cf6',
   audio: '#f59e0b',
   document: '#3b82f6',

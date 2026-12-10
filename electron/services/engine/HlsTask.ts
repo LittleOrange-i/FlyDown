@@ -163,6 +163,7 @@ export class HlsTask {
     }
     if (this.record.referer) headers.referer = this.record.referer
     if (this.record.cookies) headers.cookie = this.record.cookies
+    if (this.record.authHeader) headers['Authorization'] = this.record.authHeader
     const r = await httpRequest({
       url, method: 'GET', headers,
       proxy: st.proxy.mode === 'manual' ? st.proxy : null,
@@ -432,6 +433,7 @@ export class HlsTask {
         }
         if (this.record.referer) headers.referer = this.record.referer
         if (this.record.cookies) headers.cookie = this.record.cookies
+        if (this.record.authHeader) headers['Authorization'] = this.record.authHeader
         if (byterange) headers.range = `bytes=${byterange.start}-${byterange.start + byterange.len - 1}`
         const r = await httpRequest({
           url, method: 'GET', headers,

@@ -8,7 +8,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  NButton, NCheckbox, NConfigProvider, NDrawer, NDrawerContent, NEmpty, NInput, NPagination, NSelect, NSpin, useMessage, darkTheme
+  NButton, NCheckbox, NConfigProvider, NDrawer, NDrawerContent, NEmpty, NInput, NModal, NPagination, NSelect, NSpin, useMessage, darkTheme
 } from 'naive-ui'
 import FdIcon from '../components/FdIcon.vue'
 import MsFileRow from '../components/MsFileRow.vue'
@@ -17,6 +17,7 @@ import { api } from '../api'
 import { useAppStore } from '../stores/app'
 import { useSettingsStore } from '../stores/settings'
 import { formatBytes } from '../utils/format'
+import { defaultCategoryDir } from '../../electron/shared/constants'
 import type { HfModelSummary, HfSortKey, MsFileNode, MsRepoInfo } from '../../electron/shared/types'
 
 const { t } = useI18n()
@@ -75,7 +76,9 @@ const ICONS = {
   heart: 'M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z',
   clock: 'M12 7v5l3 3|M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
   model: 'M4 17l5.2-9 3.3 5.6L14.7 11l5.3 6H4z|m9.2 6.8a1.3 1.3 0 1 0 0-.01',
-  top: 'M12 19V5|m5 12l7-7 7 7'
+  top: 'M12 19V5|m5 12l7-7 7 7',
+  login: 'M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4|M10 17l5-5-5-5|M15 12H3',
+  key: 'M14.5 18.5a4.5 4.5 0 1 0-4.47-4.5|M12 4.5 3 13.5l1.4 1.4L5.3 15.3l3.2 3.2 1.4-1.4 1.3 1.3 3.2-3.2 1.4 1.4L19.5 8.5'
 }
 
 /** 框架展示名（与主进程 libLabel 对齐的小表） */
@@ -191,6 +194,64 @@ const selected = ref<Set<string>>(new Set())
 /** 展开的目录 */
 const expanded = ref<Set<string>>(new Set())
 const saveDir = ref('')
+const hfToken = ref('')
+const loggingIn = ref(false)
+/** 登录方式选择对话框 */
+const loginChoiceShow = ref(false)
+/** token 输入对话框 */
+const tokenDialogShow = ref(false)
+const tokenInput = ref('')
+
+async function checkLoginStatus() {
+  const st = await api.getSettings()
+  hfToken.value = st.hfmirror?.token?.trim() ?? ''
+}
+
+/** 点击登录：先弹出两个选项（已有 token 直接填 / 前往源站获取） */
+function openLoginChoice() {
+  loginChoiceShow.value = true
+}
+
+/** 选项一：直接填写已有 token */
+function chooseEnterToken() {
+  loginChoiceShow.value = false
+  tokenInput.value = hfToken.value
+  tokenDialogShow.value = true
+}
+
+/** 选项二：前往 HuggingFace 源站获取 token */
+async function chooseGetToken() {
+  loginChoiceShow.value = false
+  loggingIn.value = true
+  try {
+    await api.hfLogin()
+  } catch (e) {
+    message.error(t('hf.loginFailed'))
+  } finally {
+    loggingIn.value = false
+  }
+}
+
+function saveToken() {
+  const val = tokenInput.value.trim()
+  if (!val) {
+    message.warning(t('hf.tokenRequired'))
+    return
+  }
+  hfToken.value = val
+  void settingsStore.update({ hfmirror: { token: val } })
+  tokenDialogShow.value = false
+  message.success(t('hf.tokenSaved'))
+}
+
+function cancelToken() {
+  tokenDialogShow.value = false
+}
+
+function logout() {
+  hfToken.value = ''
+  void settingsStore.update({ hfmirror: { token: '' } })
+}
 
 async function openDrawer(model: HfModelSummary) {
   current.value = model
@@ -199,9 +260,9 @@ async function openDrawer(model: HfModelSummary) {
   repo.value = null
   selected.value = new Set()
   expanded.value = new Set()
-  // 主目录：优先用上次记忆，否则默认下载目录
+  // 统一的大模型目录：两个站点共用，未配置时落到「默认目录/大模型」
   const st = await api.getSettings()
-  saveDir.value = st.hfmirror?.saveDir || st.storage.defaultDir
+  saveDir.value = st.storage.categoryDirs.model || defaultCategoryDir('model', st.storage.defaultDir)
   try {
     const info = await api.hfFiles(model.id)
     repo.value = info
@@ -283,6 +344,26 @@ function toggleExpand(path: string) {
   expanded.value = new Set(expanded.value)
 }
 
+/** 展开全部目录 */
+function expandAll() {
+  const out = new Set<string>()
+  const walk = (nodes: MsFileNode[]) => {
+    for (const n of nodes) {
+      if (n.type === 'dir') {
+        out.add(n.path)
+        walk(n.children ?? [])
+      }
+    }
+  }
+  if (repo.value) walk(repo.value.files)
+  expanded.value = out
+}
+
+/** 收起全部目录 */
+function collapseAll() {
+  expanded.value = new Set()
+}
+
 function selectAll() {
   selected.value = new Set(allFilePaths.value)
 }
@@ -314,8 +395,8 @@ async function pickSaveDir() {
   const dir = await api.pickDir(saveDir.value)
   if (dir) {
     saveDir.value = dir
-    // 记住本次主目录，下次打开默认填入
-    void settingsStore.update({ hfmirror: { saveDir: dir } })
+    // 大模型目录两个站点共用，改一次即全局生效
+    void settingsStore.update({ storage: { categoryDirs: { model: dir } } })
   }
 }
 
@@ -334,7 +415,12 @@ async function downloadSelected() {
     else message.success(t('models.downloadOk', { n: r.ids.length }))
     drawerShow.value = false
   } catch (e) {
-    message.error(t('models.searchFailed', { msg: (e as Error)?.message ?? String(e) }))
+    const msg = (e as Error)?.message ?? String(e)
+    if (msg.includes('Token') || msg.includes('登录') || msg.includes('token')) {
+      message.error(t('hf.authRequired', { msg }))
+    } else {
+      message.error(t('models.searchFailed', { msg }))
+    }
   } finally {
     downloading.value = false
   }
@@ -343,6 +429,13 @@ async function downloadSelected() {
 function openOnSite() {
   if (current.value) {
     void api.openExternal(`https://hf-mirror.com/${current.value.id}`)
+  }
+}
+
+/** 受限仓库：打开 HuggingFace 源站模型页申请/同意访问（gated: auto 同意即通过） */
+function openAccessPage() {
+  if (current.value) {
+    void api.openExternal(`https://huggingface.co/${current.value.id}`)
   }
 }
 
@@ -359,6 +452,7 @@ onMounted(() => {
   }
   // 后台刷新（接口本身很快，无需预热）
   void search(1)
+  void checkLoginStatus()
 })
 </script>
 
@@ -386,6 +480,15 @@ onMounted(() => {
           </button>
           <button class="hf-search-btn" @click="search(1)">{{ t('hf.search') }}</button>
         </div>
+        <button
+          class="hf-login-btn"
+          :class="{ loggedIn: hfToken }"
+          :title="hfToken ? t('hf.loggedIn') : t('hf.notLoggedIn')"
+          @click="hfToken ? logout() : openLoginChoice()"
+        >
+          <FdIcon :d="ICONS.login" :size="14" />
+          <span>{{ hfToken ? t('hf.loggedIn') : t('hf.login') }}</span>
+        </button>
       </div>
     </div>
 
@@ -434,6 +537,7 @@ onMounted(() => {
               <span class="tag">{{ m.libraries[0] }}</span>
             </template>
             <span v-if="m.license" class="tag">{{ licenseLabel(m.license) }}</span>
+            <span v-if="m.gated" class="tag tag-gated" :title="t('hf.gatedTagHint')">{{ t('hf.gatedTag') }}</span>
           </div>
           <div class="card-meta">
             <span class="meta-org" :title="m.organization">{{ m.organization }}</span>
@@ -475,6 +579,15 @@ onMounted(() => {
         <n-spin v-if="filesLoading" size="medium" class="files-spin" />
 
         <template v-else-if="repo">
+          <div v-if="repo.gated" class="gated-banner">
+            <div class="gated-text">
+              {{ repo.gated === 'manual' ? t('hf.gatedManual') : t('hf.gatedAuto') }}
+            </div>
+            <n-button size="tiny" type="primary" ghost @click="openAccessPage">
+              {{ t('hf.requestAccess') }}
+            </n-button>
+          </div>
+
           <div class="files-toolbar">
             <div class="files-actions">
               <n-checkbox
@@ -486,7 +599,11 @@ onMounted(() => {
                 {{ t('models.selectAll') }}
               </n-checkbox>
             </div>
-            <span class="files-summary">{{ t('models.selectedSummary', { count: selectedCount, size: formatBytes(selectedSize) }) }}</span>
+            <div class="files-toolbar-right">
+              <n-button size="tiny" quaternary @click="expandAll">{{ t('models.expandAll') }}</n-button>
+              <n-button size="tiny" quaternary @click="collapseAll">{{ t('models.collapseAll') }}</n-button>
+              <span class="files-summary">{{ t('models.selectedSummary', { count: selectedCount, size: formatBytes(selectedSize) }) }}</span>
+            </div>
           </div>
 
           <div class="files-tree">
@@ -527,6 +644,44 @@ onMounted(() => {
       </n-drawer-content>
     </n-drawer>
     </n-config-provider>
+
+    <!-- 登录方式选择对话框 -->
+    <n-modal v-model:show="loginChoiceShow" :title="t('hf.loginChoiceTitle')" preset="dialog">
+      <div class="login-choice-body">
+        <button class="login-choice-item" @click="chooseEnterToken">
+          <FdIcon :d="ICONS.key" :size="20" />
+          <span class="login-choice-text">
+            <strong>{{ t('hf.choiceEnterToken') }}</strong>
+            <em>{{ t('hf.choiceEnterTokenHint') }}</em>
+          </span>
+        </button>
+        <button class="login-choice-item" @click="chooseGetToken">
+          <FdIcon :d="ICONS.login" :size="20" />
+          <span class="login-choice-text">
+            <strong>{{ t('hf.choiceGetToken') }}</strong>
+            <em>{{ t('hf.choiceGetTokenHint') }}</em>
+          </span>
+        </button>
+      </div>
+    </n-modal>
+
+    <!-- Token 输入对话框 -->
+    <n-modal v-model:show="tokenDialogShow" :title="t('hf.tokenDialogTitle')" preset="dialog">
+      <div class="token-dialog-body">
+        <p class="token-tip">{{ t('hf.tokenDialogTip') }}</p>
+        <n-input
+          v-model:value="tokenInput"
+          type="textarea"
+          :rows="3"
+          :placeholder="t('hf.tokenPlaceholder')"
+          @keyup.enter="saveToken"
+        />
+      </div>
+      <template #action>
+        <n-button @click="cancelToken">{{ t('common.cancel') }}</n-button>
+        <n-button type="primary" @click="saveToken">{{ t('common.save') }}</n-button>
+      </template>
+    </n-modal>
   </div>
 </template>
 
@@ -583,8 +738,12 @@ onMounted(() => {
 .hf-search-wrap {
   flex: 1;
   max-width: 680px;
+  display: flex;
+  gap: 10px;
 }
 .hf-search {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   height: 38px;
@@ -657,6 +816,34 @@ onMounted(() => {
 }
 .hf-search-btn:active {
   filter: brightness(0.95);
+}
+
+/* ============ 登录按钮 ============ */
+.hf-login-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px;
+  flex-shrink: 0;
+  border: 1px solid var(--fd-border);
+  border-radius: 10px;
+  background: var(--fd-surface);
+  color: var(--fd-text-2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s;
+  white-space: nowrap;
+}
+.hf-login-btn:hover {
+  border-color: var(--hf-primary);
+  color: var(--hf-primary);
+}
+.hf-login-btn.loggedIn {
+  border-color: var(--hf-primary);
+  color: var(--hf-primary);
+  background: var(--hf-primary-soft);
 }
 
 /* ============ 主列表 ============ */
@@ -777,6 +964,15 @@ onMounted(() => {
   background: var(--hf-primary-soft);
   font-weight: 500;
 }
+.tag-gated {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.16);
+  font-weight: 500;
+}
+.theme-dark .tag-gated {
+  color: #fcd34d;
+  background: rgba(251, 191, 36, 0.2);
+}
 .card-meta {
   display: flex;
   align-items: center;
@@ -824,6 +1020,22 @@ onMounted(() => {
   margin: 40px auto;
   display: block;
 }
+.gated-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 8px;
+  background: var(--hf-primary-soft);
+}
+.gated-text {
+  flex: 1;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fd-text-2);
+}
 .files-toolbar {
   display: flex;
   align-items: center;
@@ -833,6 +1045,11 @@ onMounted(() => {
 .files-summary {
   font-size: 12px;
   color: var(--fd-text-2);
+}
+.files-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 .files-tree {
   border: 1px solid var(--fd-border);
@@ -918,5 +1135,63 @@ onMounted(() => {
 }
 .back-top:active {
   transform: scale(0.94);
+}
+
+/* ============ Token 输入对话框 ============ */
+.token-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.token-tip {
+  font-size: 13px;
+  color: var(--fd-text-2);
+  line-height: 1.6;
+  margin: 0;
+}
+
+/* ============ 登录方式选择对话框 ============ */
+.login-choice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.login-choice-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--fd-border);
+  border-radius: 10px;
+  background: var(--fd-surface);
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s;
+}
+.login-choice-item:hover {
+  border-color: var(--hf-primary);
+  background: var(--hf-primary-soft);
+  color: var(--hf-primary);
+}
+.login-choice-item svg {
+  color: var(--hf-primary);
+  flex-shrink: 0;
+}
+.login-choice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.login-choice-text strong {
+  font-size: 14px;
+  color: var(--fd-text);
+}
+.login-choice-item:hover .login-choice-text strong {
+  color: var(--hf-primary);
+}
+.login-choice-text em {
+  font-size: 12px;
+  font-style: normal;
+  color: var(--fd-text-3);
 }
 </style>

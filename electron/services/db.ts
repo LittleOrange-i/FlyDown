@@ -47,6 +47,7 @@ export function initDb(userDataDir: string) {
       ua TEXT DEFAULT '',
       referer TEXT DEFAULT '',
       cookies TEXT DEFAULT '',
+      auth_header TEXT DEFAULT '',
       etag TEXT DEFAULT '',
       last_modified TEXT DEFAULT '',
       error TEXT DEFAULT '',
@@ -84,6 +85,7 @@ export function initDb(userDataDir: string) {
   // 否则 CREATE INDEX ON tasks(group_id) 会在缺列的老数据库上直接报错。
   ensureColumn('group_id', 'TEXT')
   ensureColumn('group_name', 'TEXT')
+  ensureColumn('auth_header', "TEXT DEFAULT ''")
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
@@ -104,7 +106,7 @@ interface TaskRow {
   id: string; kind: TaskKind; url: string; final_url: string | null; filename: string
   save_path: string; category: CategoryKey; status: TaskStatus
   total_size: number; received: number; segment_count: number; priority: number
-  speed_limit_kb: number; ua: string; referer: string; cookies: string
+  speed_limit_kb: number; ua: string; referer: string; cookies: string; auth_header: string
   etag: string; last_modified: string;   error: string; created_at: number; completed_at: number
   user_named: number; group_id: string | null; group_name: string | null
 }
@@ -129,6 +131,7 @@ function rowToRecord(r: TaskRow): TaskRecord {
     ua: r.ua,
     referer: r.referer,
     cookies: r.cookies,
+    authHeader: r.auth_header,
     etag: r.etag,
     lastModified: r.last_modified,
     error: r.error,
@@ -143,16 +146,17 @@ function rowToRecord(r: TaskRow): TaskRecord {
 export function insertTask(rec: Omit<TaskRecord, 'filePath'>): void {
   db!.prepare(`
     INSERT INTO tasks (id, kind, url, final_url, filename, save_path, category, status, total_size,
-      received, segment_count, priority, speed_limit_kb, ua, referer, cookies, etag, last_modified,
+      received, segment_count, priority, speed_limit_kb, ua, referer, cookies, auth_header, etag, last_modified,
       error, created_at, completed_at, user_named, group_id, group_name)
     VALUES (@id, @kind, @url, @finalUrl, @filename, @savePath, @category, @status, @totalSize,
-      @received, @segmentCount, @priority, @speedLimitKB, @ua, @referer, @cookies, @etag, @lastModified,
+      @received, @segmentCount, @priority, @speedLimitKB, @ua, @referer, @cookies, @authHeader, @etag, @lastModified,
       @error, @createdAt, @completedAt, @userNamed, @groupId, @groupName)
   `).run({
     ...rec,
     finalUrl: rec.finalUrl ?? null,
     completedAt: rec.completedAt || 0,
     error: rec.error ?? '',
+    authHeader: rec.authHeader ?? '',
     etag: rec.etag ?? '',
     lastModified: rec.lastModified ?? '',
     userNamed: rec.userNamed ? 1 : 0,
@@ -166,7 +170,7 @@ export function updateTaskFields(id: string, patch: Partial<TaskRecord>): void {
     kind: 'kind', url: 'url', finalUrl: 'final_url', filename: 'filename', savePath: 'save_path',
     category: 'category', status: 'status', totalSize: 'total_size', received: 'received',
     segmentCount: 'segment_count', priority: 'priority', speedLimitKB: 'speed_limit_kb',
-    ua: 'ua', referer: 'referer', cookies: 'cookies', etag: 'etag', lastModified: 'last_modified',
+    ua: 'ua', referer: 'referer', cookies: 'cookies', authHeader: 'auth_header', etag: 'etag', lastModified: 'last_modified',
     error: 'error', completedAt: 'completed_at', userNamed: 'user_named',
     groupId: 'group_id', groupName: 'group_name'
   }

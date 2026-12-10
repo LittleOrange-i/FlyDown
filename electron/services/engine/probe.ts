@@ -190,10 +190,38 @@ function isProbeUsable(p: ProbeResult): boolean {
   return p.size > 0
 }
 
+/**
+ * 由响应状态与响应头构造可读错误。
+ * HTTP 错误页也有 Content-Length，若不看状态码直接取大小，会把"201 字节的错误页"
+ * 当成文件大小开始下载（HF/HF-Mirror 的 GatedRepo 403 就是 201 B）。
+ * HF 网关会通过 X-Error-Code / X-Error-Message 返回具体原因，直接透出给用户。
+ */
+export function httpErrorMessage(status: number, headers: http.IncomingHttpHeaders): string {
+  const code = String(headers['x-error-code'] || '').trim()
+  const detail = String(headers['x-error-message'] || '').trim()
+  let msg: string
+  if (code === 'GatedRepo') {
+    msg = status === 401
+      ? 'HTTP 401 未授权：该模型是受限（Gated）仓库，请在 huggingface.co 仓库页申请访问，并使用有权限的 Access Token'
+      : 'HTTP 403 无权访问：该模型是受限（Gated）仓库，当前账号未被授权，请在 huggingface.co 仓库页点击 Request access 申请访问'
+  } else if (status === 401) {
+    msg = 'HTTP 401 未授权（Token 无效或已过期）'
+  } else if (status === 403) {
+    msg = 'HTTP 403 禁止访问（可能需要登录、Token 无效或需要 Referer/Cookie）'
+  } else if (status === 404) {
+    msg = 'HTTP 404 资源不存在（文件可能已被删除或仓库无访问权限）'
+  } else if (status === 429) {
+    msg = 'HTTP 429 请求过于频繁（被限流，请稍后重试）'
+  } else {
+    msg = `HTTP ${status} 请求失败`
+  }
+  return detail ? `${msg}；服务器信息：${detail}` : msg
+}
+
 /** 探测 URL 的资源信息（大小 / 是否支持 Range / 文件名 / 重定向后的最终地址） */
 export async function probeUrl(
   url: string,
-  opts: { ua?: string; referer?: string; cookies?: string; proxy?: ProxyConfig | null; timeoutSec?: number; signal?: AbortSignal }
+  opts: { ua?: string; referer?: string; cookies?: string; authHeader?: string; proxy?: ProxyConfig | null; timeoutSec?: number; signal?: AbortSignal }
 ): Promise<ProbeResult> {
   const headers: Record<string, string> = {
     'user-agent': opts.ua || 'Mozilla/5.0 FlyDown',
@@ -201,8 +229,10 @@ export async function probeUrl(
   }
   if (opts.referer) headers.referer = opts.referer
   if (opts.cookies) headers.cookie = opts.cookies
+  if (opts.authHeader) headers['Authorization'] = opts.authHeader
 
-  // 第一步：HEAD。仅在结果可用时提前返回，否则必须继续用 GET 走完重定向
+  // 第一步：HEAD。仅在结果可用时提前返回，否则必须继续用 GET 走完重定向。
+  // HEAD 的 4xx/5xx 不做判定（部分站点禁止 HEAD），鉴权/权限错误统一由 GET 暴露
   try {
     const r = await httpRequest({ url, method: 'HEAD', headers, proxy: opts.proxy, timeoutSec: opts.timeoutSec, signal: opts.signal })
     discardBody(r.res)
@@ -210,7 +240,9 @@ export async function probeUrl(
       const p = fromHeaders(r, url, headers)
       if (isProbeUsable(p)) return p
     }
-  } catch { /* HEAD 失败不致命，继续 GET 探测 */ }
+  } catch {
+    /* HEAD 失败不致命，继续 GET 探测 */
+  }
 
   // 第二步：GET + Range: bytes=0-0。
   // 这一跳是关键：手动跟随重定向后拿到真正的最终地址（finalUrl），
@@ -219,6 +251,14 @@ export async function probeUrl(
     url, method: 'GET', headers: { ...headers, range: 'bytes=0-0' },
     proxy: opts.proxy, timeoutSec: opts.timeoutSec, signal: opts.signal
   })
+  // 只接受 2xx（416 说明空文件，大小从 Content-Range 解析）。
+  // 其它状态（3xx 重定向耗尽、4xx、5xx）一律视为失败：
+  // 错误页的正文大小会被误当成文件大小，随后所有分块请求都会失败/写出损坏文件
+  const ok = r2.status === 200 || r2.status === 206
+  if (!ok && r2.status !== 416) {
+    discardBody(r2.res)
+    throw new Error(httpErrorMessage(r2.status, r2.headers))
+  }
   const out = fromHeaders(r2, url, headers)
   if (r2.status === 206) out.acceptRanges = true
   discardBody(r2.res)
