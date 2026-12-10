@@ -1,0 +1,139 @@
+name: Release
+
+# 自动触发：推送版本 tag（如 1.0.5 或 v1.0.5）
+# 手动触发：Actions 页面 Run workflow，可填写版本号；留空则使用 package.json 中的版本
+on:
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+      - '[0-9]*.[0-9]*.[0-9]*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（例如 1.0.5，留空则使用 package.json 中的版本）'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: 解析版本号
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 解析版本号
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
+          elif [ -n "${INPUT_VERSION:-}" ]; then
+            TAG="${INPUT_VERSION#v}"
+          else
+            TAG="$(node -p "require('./package.json').version")"
+          fi
+          VERSION="${TAG#v}"
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+            echo "::error::无效的版本号: $VERSION"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "发布版本: $VERSION (tag: $TAG)"
+
+  build:
+    name: 构建 ${{ matrix.name }}
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            args: --win
+            artifacts: |
+              dist/*.exe
+          - name: macOS x64 + arm64
+            os: macos-latest
+            args: --mac
+            artifacts: |
+              dist/*.dmg
+          - name: Linux x64
+            os: ubuntu-latest
+            args: --linux
+            artifacts: |
+              dist/*.AppImage
+              dist/*.deb
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.18.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 同步版本号（${{ needs.prepare.outputs.version }}）
+        run: node scripts/release.mjs --set ${{ needs.prepare.outputs.version }}
+
+      - name: 构建应用
+        run: pnpm exec electron-vite build
+
+      - name: 打包安装包
+        run: pnpm exec electron-builder ${{ matrix.args }} --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlyDown-${{ needs.prepare.outputs.version }}-${{ runner.os }}
+          path: ${{ matrix.artifacts }}
+          if-no-files-found: error
+          retention-days: 3
+
+  release:
+    name: 发布 GitHub Release
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载全部产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: FlyDown-*
+          merge-multiple: true
+          path: artifacts
+
+      - name: 校验产物
+        run: ls -lh artifacts
+
+      - name: 创建 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: FlyDown ${{ needs.prepare.outputs.version }}
+          files: artifacts/*
+          generate_release_notes: true
+          prerelease: ${{ contains(needs.prepare.outputs.version, '-') }}

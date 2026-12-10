@@ -60,6 +60,27 @@ pnpm dist:linux   # Linux AppImage + deb (x64)
 
 产物输出在 `dist/`。图标由 `pnpm icons` 重新生成（纯 Node 实现，无图像库依赖）。
 
+## 版本发布（一键升级 + GitHub Actions）
+
+版本号以 git tag 为准，脚本会自动同步 `package.json` 与 `electron/shared/constants.ts` 中的 `APP_VERSION`，无需手改：
+
+```bash
+pnpm release patch        # 基于最新 tag 递增补丁号，如 1.0.4 -> 1.0.5
+pnpm release minor        # 1.0.4 -> 1.1.0
+pnpm release major        # 1.0.4 -> 2.0.0
+pnpm release 1.2.0        # 指定版本号
+pnpm release 1.2.0 --no-push   # 仅在本地提交 + 打 tag
+```
+
+脚本会提交 `chore(release): x.y.z`、创建同名 tag（与历史 tag 一致，不带 `v` 前缀）并推送。推送 tag 后
+[release.yml](.github/workflows/release.yml) 自动在 Windows / macOS / Linux 三平台构建并发布 GitHub Release：
+
+- Windows：`FlyDown-x.y.z.exe`（NSIS x64）
+- macOS：`FlyDown-x.y.z-x64.dmg`、`FlyDown-x.y.z-arm64.dmg`（未签名）
+- Linux：`FlyDown-x.y.z.AppImage`、`FlyDown-x.y.z.deb`
+
+也可以在 GitHub Actions 页面手动运行 **Release** 工作流，填写版本号（留空则使用 `package.json` 的版本）。
+
 ## 浏览器扩展安装（重要）
 
 应用内 **设置 → 浏览器接管** 有图文指引，核心步骤：

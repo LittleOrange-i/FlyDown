@@ -24,6 +24,7 @@ buildDependenciesFromSource: false
 
 win:
   icon: resources/icons/icon.png
+  artifactName: FlyDown-${version}.${ext}
   target:
     - target: nsis
       arch: [x64]
@@ -39,6 +40,8 @@ nsis:
 mac:
   icon: resources/icons/icon.png
   category: public.app-category.utilities
+  # x64 / arm64 两个包用架构后缀区分，避免同名覆盖
+  artifactName: FlyDown-${version}-${arch}.${ext}
   target:
     - target: dmg
       arch: [x64, arm64]
@@ -48,6 +51,7 @@ mac:
 linux:
   icon: resources/icons
   category: Utility
+  artifactName: FlyDown-${version}.${ext}
   target:
     - target: AppImage
       arch: [x64]
